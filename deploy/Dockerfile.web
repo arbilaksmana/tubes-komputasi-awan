@@ -1,0 +1,14 @@
+# Image webserver LabKu — dipakai untuk rehearsal lokal (docker compose).
+# Di EC2, padanannya adalah Apache + PHP yang dipasang lewat deploy/setup-web.sh.
+FROM php:8.3-apache
+
+RUN docker-php-ext-install pdo_mysql \
+    && a2enmod rewrite
+
+COPY app/ /var/www/html/
+
+#INSTANCE_ID diset per-container oleh docker compose (1 atau 2),
+# sama seperti export INSTANCE_ID di masing-masing EC2 web instance.
+ENV INSTANCE_ID=1
+
+EXPOSE 80

@@ -22,9 +22,8 @@ render_header('Anggota Kelompok', 'anggota');
   </div>
 <?php else: ?>
 <div class="members">
-  <?php foreach ($rows as $i => $a): ?>
+  <?php foreach ($rows as $a): ?>
   <article class="member-card">
-    <span class="member-index" aria-hidden="true"><?= str_pad((string)($i + 1), 2, '0', STR_PAD_LEFT) ?> / Anggota</span>
     <strong><?= e($a['nama']) ?></strong>
     <span class="nim">NIM <?= e($a['nim']) ?></span>
     <span class="peran"><?= e($a['peran']) ?></span>

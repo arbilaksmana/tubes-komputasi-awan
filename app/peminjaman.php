@@ -129,7 +129,7 @@ render_header('Peminjaman', 'peminjaman');
             <?= csrf_field() ?>
             <input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
             <input type="hidden" name="status" value="dikembalikan">
-            <button class="btn btn-sm" type="submit">Kembalikan</button>
+            <button class="btn btn-sm btn-ghost" type="submit">Kembalikan</button>
           </form>
           <form class="inline-form" method="post" action="/peminjaman.php?action=status">
             <?= csrf_field() ?>

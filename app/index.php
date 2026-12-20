@@ -57,7 +57,6 @@ render_header('Dashboard', 'dashboard');
 <div class="actions">
   <a class="btn" href="/peminjaman.php?action=tambah">Catat peminjaman</a>
   <a class="btn btn-ghost" href="/alat.php">Lihat alat</a>
-  <a class="btn btn-ghost" href="/anggota.php">Anggota kelompok</a>
 </div>
 
 <p class="muted note">

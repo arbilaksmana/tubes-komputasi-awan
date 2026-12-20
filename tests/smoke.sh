@@ -92,8 +92,12 @@ check "status jadi dikembalikan" 'echo "$BODY" | awk "BEGIN{RS=\"<tr>\"} /Tester
 curl -s -b "$JAR" -c "$JAR" -o "$OUT" -d "_csrf=$TOKEN&id=$PID" "$LB/peminjaman.php?action=hapus"
 check "peminjaman terhapus" '! curl -s -b "$JAR" -c "$JAR" "$LB/peminjaman.php" | grep -q "Tester Smoke"'
 
-echo "== T4b: anggota kelompok dari DB =="
-check "halaman anggota memuat data DB" 'curl -s -b "$JAR" -c "$JAR" "$LB/anggota.php" | grep -q "Anggota Kelompok"'
+echo "== T4b: anggota kelompok dari DB (di footer) =="
+HOME_BODY=$(curl -s -b "$JAR" -c "$JAR" "$LB/")
+check "footer memuat data anggota dari DB" 'echo "$HOME_BODY" | grep -q "team-item"'
+check "tidak ada link ke /anggota.php" '! echo "$HOME_BODY" | grep -q "/anggota.php"'
+# php -S fallback ke index.php untuk path .php yang hilang; di Apache 404.
+check "tidak ada halaman anggota terpisah" '[ ! -f app/anggota.php ] && ! curl -s -b "$JAR" -c "$JAR" "$LB/anggota.php" | grep -q "Anggota Kelompok"'
 
 echo "== CSRF: POST tanpa token ditolak =="
 CODE=$(curl -s -b "$JAR" -c "$JAR" -o "$OUT" -w '%{http_code}' -d "id=1" "$LB/alat.php?action=hapus")

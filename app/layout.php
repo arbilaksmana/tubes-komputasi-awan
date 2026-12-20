@@ -31,7 +31,6 @@ function render_header(string $title, string $nav = ''): void
       <a href="/"<?= $nav === 'dashboard' ? ' aria-current="page"' : '' ?>>Dashboard</a>
       <a href="/alat.php"<?= $nav === 'alat' ? ' aria-current="page"' : '' ?>>Alat</a>
       <a href="/peminjaman.php"<?= $nav === 'peminjaman' ? ' aria-current="page"' : '' ?>>Peminjaman</a>
-      <a href="/anggota.php"<?= $nav === 'anggota' ? ' aria-current="page"' : '' ?>>Anggota</a>
       <a class="nav-logout" href="/logout.php">Keluar (<?= e($u['username']) ?>)</a>
     </nav>
     <?php endif; ?>
@@ -47,15 +46,33 @@ function render_header(string $title, string $nav = ''): void
 
 function render_footer(): void
 {
+    // Data anggota kelompok dibaca dari Database Server (ketentuan B.1)
+    // dan ditampilkan di footer setiap halaman.
+    $members = db()->query('SELECT nim, nama, peran FROM anggota ORDER BY id')->fetchAll();
     ?>
 </main>
 <footer class="footer">
   <div class="container footer-inner">
-    <span>Dilayani <strong>Web-<?= e(INSTANCE_ID) ?></strong></span>
-    <span class="sep" aria-hidden="true">/</span>
-    <span>DB <?= e(DB_HOST) ?></span>
-    <span class="sep" aria-hidden="true">/</span>
-    <span>Tugas Besar Komputasi Awan</span>
+    <section class="footer-team" aria-labelledby="team-title">
+      <h2 class="overline" id="team-title">Anggota kelompok</h2>
+      <ul class="team-list">
+        <?php foreach ($members as $m): ?>
+        <li class="team-item">
+          <strong><?= e($m['nama']) ?></strong>
+          <span class="team-nim">NIM <?= e($m['nim']) ?></span>
+          <span class="team-role"><?= e($m['peran']) ?></span>
+        </li>
+        <?php endforeach; ?>
+        <?php if (!$members): ?><li class="team-item">Belum ada data anggota di database.</li><?php endif; ?>
+      </ul>
+    </section>
+    <p class="footer-meta">
+      <span>Dilayani <strong>Web-<?= e(INSTANCE_ID) ?></strong></span>
+      <span class="sep" aria-hidden="true">/</span>
+      <span>DB <?= e(DB_HOST) ?></span>
+      <span class="sep" aria-hidden="true">/</span>
+      <span>Tugas Besar Komputasi Awan</span>
+    </p>
   </div>
 </footer>
 </body>

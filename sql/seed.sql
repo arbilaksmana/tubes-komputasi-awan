@@ -8,12 +8,12 @@ INSERT INTO users (username, password_hash, nama) VALUES
   ('admin', '$2y$12$gf/NcI8nIIlLIt6lOH43a.AGg.lOoIzJOx0y0B/8sDwQxishXsYLq', 'Administrator')
 ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), nama = VALUES(nama);
 
+-- Anggota kelompok (2 orang). Ganti nama & NIM dengan data asli.
+-- Tabel ini hanya untuk tampilan footer, jadi diisi ulang utuh setiap seed.
+DELETE FROM anggota;
 INSERT INTO anggota (nim, nama, peran) VALUES
-  ('231110001', 'Nama Anggota 1', 'Ketua — Load Balancer & Web Server'),
-  ('231110002', 'Nama Anggota 2', 'Database Server & Integrasi'),
-  ('231110003', 'Nama Anggota 3', 'Pengembangan Website & Pengujian'),
-  ('231110004', 'Nama Anggota 4', 'Dokumentasi & Laporan')
-ON DUPLICATE KEY UPDATE nama = VALUES(nama), peran = VALUES(peran);
+  ('231110001', 'Nama Anggota 1', 'Ketua: Load Balancer, Web Server & Laporan'),
+  ('231110002', 'Nama Anggota 2', 'Database Server, Pengembangan Website & Pengujian');
 
 INSERT INTO alat (kode, nama, kategori, jumlah, kondisi, lokasi) VALUES
   ('ELK-001', 'Multimeter Digital', 'Elektronika', 5, 'baik', 'Lab Elektronika'),

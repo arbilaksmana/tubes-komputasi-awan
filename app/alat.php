@@ -60,7 +60,7 @@ if ($action === 'tambah' || $action === 'edit') {
     render_header($isEdit ? 'Ubah Alat' : 'Tambah Alat', 'alat');
     ?>
     <div class="page-head">
-      <p class="overline">02 / Inventaris · <?= $isEdit ? 'Ubah data' : 'Data baru' ?></p>
+      <p class="overline">Inventaris · <?= $isEdit ? 'Ubah data' : 'Data baru' ?></p>
       <h1><?= $isEdit ? 'Ubah alat' : 'Tambah alat' ?></h1>
     </div>
     <div class="card form-card">
@@ -105,7 +105,7 @@ render_header('Alat Lab', 'alat');
 ?>
 <div class="toolbar">
   <div class="page-head">
-    <p class="overline">02 / Inventaris</p>
+    <p class="overline">Inventaris</p>
     <h1>Alat laboratorium</h1>
   </div>
   <a class="btn" href="/alat.php?action=tambah">Tambah alat</a>

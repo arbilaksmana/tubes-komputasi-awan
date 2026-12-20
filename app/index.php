@@ -16,7 +16,7 @@ $terbaru    = db()->query(
 render_header('Dashboard', 'dashboard');
 ?>
 <div class="page-head">
-  <p class="overline">01 / Ringkasan inventaris</p>
+  <p class="overline">Ringkasan inventaris</p>
   <h1>Dashboard</h1>
   <p class="page-sub">Peminjaman alat laboratorium. Data di bawah dibaca dari Database Server setiap kali halaman dimuat.</p>
 </div>
@@ -29,7 +29,7 @@ render_header('Dashboard', 'dashboard');
 </section>
 
 <div class="page-head">
-  <p class="overline">02 / Transaksi terbaru</p>
+  <p class="overline">Transaksi terbaru</p>
   <h2>Lima peminjaman terakhir</h2>
 </div>
 <div class="table-wrap" role="region" aria-label="Lima peminjaman terakhir" tabindex="0">
@@ -60,7 +60,7 @@ render_header('Dashboard', 'dashboard');
   <a class="btn btn-ghost" href="/anggota.php">Anggota kelompok</a>
 </div>
 
-<p class="muted" style="margin-top:1.4rem">
+<p class="muted note">
   Halaman ini dilayani instance <strong>Web-<?= e(INSTANCE_ID) ?></strong>.
   Muat ulang beberapa kali: badge <span class="mono">INSTANCE</span> di kanan atas berganti
   antara 1 dan 2 bila Load Balancer membagi trafik ke kedua webserver.

@@ -9,7 +9,7 @@ $rows = db()->query('SELECT nim, nama, peran FROM anggota ORDER BY id')->fetchAl
 render_header('Anggota Kelompok', 'anggota');
 ?>
 <div class="page-head">
-  <p class="overline">04 / Tim penyusun</p>
+  <p class="overline">Tim penyusun</p>
   <h1>Anggota Kelompok</h1>
   <p class="page-sub">Nama, NIM, dan pembagian tugas berikut dibaca langsung dari tabel
     <span class="mono">anggota</span> di Database Server <span class="mono"><?= e(DB_HOST) ?></span>.</p>

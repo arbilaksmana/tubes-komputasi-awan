@@ -57,7 +57,7 @@ if ($action === 'tambah') {
     render_header('Catat Peminjaman', 'peminjaman');
     ?>
     <div class="page-head">
-      <p class="overline">03 / Sirkulasi · Data baru</p>
+      <p class="overline">Sirkulasi · Data baru</p>
       <h1>Catat peminjaman</h1>
     </div>
     <div class="card form-card">
@@ -99,7 +99,7 @@ render_header('Peminjaman', 'peminjaman');
 ?>
 <div class="toolbar">
   <div class="page-head">
-    <p class="overline">03 / Sirkulasi</p>
+    <p class="overline">Sirkulasi</p>
     <h1>Peminjaman alat</h1>
   </div>
   <a class="btn" href="/peminjaman.php?action=tambah">Catat peminjaman</a>

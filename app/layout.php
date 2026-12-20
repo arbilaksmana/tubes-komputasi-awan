@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * $nav = slug halaman aktif untuk penanda aria-current.
  */
-function render_header(string $title, string $nav = ''): void
+function render_header(string $title, string $nav = '', string $bodyClass = ''): void
 {
     $u = current_user();
     ?><!DOCTYPE html>
@@ -18,23 +18,26 @@ function render_header(string $title, string $nav = ''): void
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
-<body>
+<body<?= $bodyClass !== '' ? ' class="' . e($bodyClass) . '"' : '' ?>>
 <a class="skip" href="#main">Lewati ke konten utama</a>
 <header class="topbar">
   <div class="topbar-inner">
     <a class="brand" href="/">
       <span class="brand-name">Lab<span>Ku</span></span>
-      <span class="brand-sub">Inventaris Laboratorium</span>
     </a>
     <?php if ($u): ?>
     <nav aria-label="Navigasi utama">
       <a href="/"<?= $nav === 'dashboard' ? ' aria-current="page"' : '' ?>>Dashboard</a>
       <a href="/alat.php"<?= $nav === 'alat' ? ' aria-current="page"' : '' ?>>Alat</a>
       <a href="/peminjaman.php"<?= $nav === 'peminjaman' ? ' aria-current="page"' : '' ?>>Peminjaman</a>
-      <a class="nav-logout" href="/logout.php">Keluar (<?= e($u['username']) ?>)</a>
     </nav>
     <?php endif; ?>
-    <span class="instance-badge" title="Instance web yang melayani request ini">INSTANCE <?= e(INSTANCE_ID) ?></span>
+    <div class="topbar-right">
+      <span class="instance-badge" title="Instance web yang melayani request ini">INSTANCE <?= e(INSTANCE_ID) ?></span>
+      <?php if ($u): ?>
+      <a class="nav-logout" href="/logout.php">Keluar (<?= e($u['username']) ?>)</a>
+      <?php endif; ?>
+    </div>
   </div>
 </header>
 <main class="container" id="main" tabindex="-1">

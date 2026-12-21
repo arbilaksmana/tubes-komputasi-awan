@@ -4,7 +4,7 @@ declare(strict_types=1);
 /**
  * $nav = slug halaman aktif untuk penanda aria-current.
  */
-function render_header(string $title, string $nav = '', string $bodyClass = ''): void
+function render_header(string $title, string $nav = ''): void
 {
     $u = current_user();
     ?><!DOCTYPE html>
@@ -18,7 +18,7 @@ function render_header(string $title, string $nav = '', string $bodyClass = ''):
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="/assets/style.css">
 </head>
-<body<?= $bodyClass !== '' ? ' class="' . e($bodyClass) . '"' : '' ?>>
+<body>
 <a class="skip" href="#main">Lewati ke konten utama</a>
 <header class="topbar">
   <div class="topbar-inner">

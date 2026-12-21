@@ -428,12 +428,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 .footer .sep { color: var(--hairline); }
 .footer-meta strong { color: var(--ink); font-weight: 500; }
 
-/* ---------- Login: footer ikut terpusat ---------- */
-.page-login .footer-inner { align-items: center; text-align: center; }
-.page-login .team-list { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem 2.5rem; }
-.page-login .team-item { align-items: center; }
-.page-login .footer-meta { justify-content: center; }
-
 /* ---------- Responsif ---------- */
 @media (max-width: 48rem) {
   .spec { grid-template-columns: repeat(2, minmax(0, 1fr)); }

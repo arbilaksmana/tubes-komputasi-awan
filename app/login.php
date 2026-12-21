@@ -26,7 +26,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $error = 'Username atau password salah. Periksa keduanya lalu coba lagi.';
 }
 
-render_header('Masuk', '', 'page-login');
+render_header('Masuk');
 ?>
 <div class="login">
   <section class="login-brand" aria-labelledby="login-title">

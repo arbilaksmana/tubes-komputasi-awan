@@ -3,6 +3,19 @@
 # Buka: http://localhost:8080  (login admin / admin123)
 # Uji LB: refresh halaman — badge INSTANCE berganti 1 <-> 2.
 # Uji failover: docker compose stop web1 → situs tetap hidup via web2.
+#
+# web1 dan web2 memakai SATU image yang sama (labku-web:1.0); yang membedakan
+# keduanya hanya environment INSTANCE_ID. Image di-build sekali, dua container
+# dijalankan dari image itu.
+
+x-web: &web
+  image: labku-web:1.0
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile.web
+  depends_on:
+    db:
+      condition: service_healthy
 
 services:
   db:
@@ -23,32 +36,22 @@ services:
       retries: 20
 
   web1:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.web
+    <<: *web
     environment:
       DB_HOST: db
       DB_NAME: labku
       DB_USER: labapp
       DB_PASS: labapp-secret
       INSTANCE_ID: "1"
-    depends_on:
-      db:
-        condition: service_healthy
 
   web2:
-    build:
-      context: .
-      dockerfile: deploy/Dockerfile.web
+    <<: *web
     environment:
       DB_HOST: db
       DB_NAME: labku
       DB_USER: labapp
       DB_PASS: labapp-secret
       INSTANCE_ID: "2"
-    depends_on:
-      db:
-        condition: service_healthy
 
   lb:
     image: nginx:1.27-alpine

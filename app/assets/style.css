@@ -370,13 +370,22 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   padding-block: 3rem 1rem;
   text-align: center;
 }
-.login-brand { display: flex; flex-direction: column; align-items: center; gap: 1rem; }
+.login-brand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1rem;
+  width: 100%;
+  max-width: 44rem;
+  min-height: 16.5rem; /* tinggi hero sama di login & register → kartu mulai di posisi sama */
+}
 .login-brand .overline { margin: 0; }
 .login-brand h1 {
   font-size: clamp(2.25rem, 6.4vw, 4rem);
   line-height: 1.05;
   letter-spacing: -0.02em;
   margin: 0;
+  width: 100%;
 }
 .login-brand .lede {
   color: var(--slate);
@@ -431,6 +440,7 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   .actions-cell { gap: .35rem; }
   .card { padding: 1.5rem; }
   .spec-item { padding: 1.25rem 1.5rem; }
+  .login-brand { min-height: 15rem; }
 }
 
 @media (max-width: 24rem) {

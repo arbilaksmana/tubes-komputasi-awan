@@ -89,9 +89,8 @@ render_header('Daftar');
       <label for="password2">Ulangi password</label>
       <input id="password2" name="password2" type="password" required minlength="8" maxlength="72" autocomplete="new-password">
       <p class="hint" id="register-hint">Minimal 8 karakter. Sudah punya akun? <a href="/login.php">Masuk di sini</a>.</p>
-      <div class="form-actions">
+      <div class="actions">
         <button class="btn" type="submit">Daftar akun</button>
-        <a class="btn btn-ghost" href="/login.php">Masuk</a>
       </div>
     </form>
   </section>

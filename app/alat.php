@@ -84,7 +84,7 @@ if ($action === 'tambah' || $action === 'edit') {
         </select>
         <label for="lokasi">Lokasi penyimpanan</label>
         <input id="lokasi" name="lokasi" value="<?= e($row['lokasi']) ?>" required maxlength="100" placeholder="Lab Komputer">
-        <div class="form-actions">
+        <div class="actions">
           <button class="btn" type="submit"><?= $isEdit ? 'Simpan perubahan' : 'Simpan alat' ?></button>
           <a class="btn btn-ghost" href="/alat.php">Batal</a>
         </div>

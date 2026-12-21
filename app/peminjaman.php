@@ -77,7 +77,7 @@ if ($action === 'tambah') {
         <input id="nim" name="nim" required maxlength="20" inputmode="numeric" placeholder="231110099" autocomplete="off">
         <label for="tgl_pinjam">Tanggal pinjam</label>
         <input id="tgl_pinjam" name="tgl_pinjam" type="date" value="<?= date('Y-m-d') ?>" required>
-        <div class="form-actions">
+        <div class="actions">
           <button class="btn" type="submit">Simpan peminjaman</button>
           <a class="btn btn-ghost" href="/peminjaman.php">Batal</a>
         </div>

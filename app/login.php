@@ -38,7 +38,7 @@ render_header('Masuk');
 
   <section class="card login-form" aria-labelledby="form-title">
     <h2 id="form-title">Masuk</h2>
-    <?php if ($error): ?><p class="error" role="alert"><?= e($error) ?></p><?php endif; ?>
+    <?php if ($error): ?><div class="error" role="alert"><p><?= e($error) ?></p></div><?php endif; ?>
     <form method="post" aria-describedby="login-hint">
       <?= csrf_field() ?>
       <label for="username">Username</label>
@@ -46,15 +46,10 @@ render_header('Masuk');
       <label for="password">Password</label>
       <input id="password" name="password" type="password" required autocomplete="current-password">
       <p class="hint" id="login-hint">Belum punya akun? <a href="/register.php">Daftar di sini</a>.</p>
-      <div class="form-actions">
+      <div class="actions">
         <button class="btn" type="submit">Masuk</button>
       </div>
     </form>
-    <dl class="login-meta">
-      <div class="meta-item"><dt>Instance</dt><dd>Web-<?= e(INSTANCE_ID) ?></dd></div>
-      <div class="meta-item"><dt>Database</dt><dd><?= e(DB_HOST) ?></dd></div>
-      <div class="meta-item"><dt>PHP</dt><dd><?= e(PHP_VERSION) ?></dd></div>
-    </dl>
   </section>
 </div>
 <?php render_footer();

@@ -189,7 +189,6 @@ main.container { flex: 1; padding-block: 2.5rem 4.5rem; }
   padding: 1.75rem;
   margin-bottom: 1.75rem;
 }
-.card-plain { background: var(--frost); }
 
 /* ---------- Ringkasan (spec strip) ---------- */
 .spec {
@@ -295,7 +294,7 @@ td.empty { padding: 1.5rem 1rem; color: var(--slate); }
 .btn-ghost { background: transparent; color: var(--ink); border-color: var(--steel); }
 .btn-danger { background: transparent; color: var(--orange); border-color: var(--orange); }
 .btn-sm { padding: .25rem .65rem; min-height: 1.875rem; font-size: .75rem; }
-.actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1.25rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .75rem; align-items: center; margin-top: 1.5rem; }
 
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled) { transform: none; }
@@ -324,13 +323,17 @@ input, select, textarea {
   min-height: 2.75rem;
 }
 select { padding-inline-end: 2.25rem; }
+/* Samakan tampilan field saat autofill browser (biru default Chrome) */
+input:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  box-shadow: 0 0 0 1000px var(--canvas) inset;
+}
 input:focus-visible, select:focus-visible, textarea:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 1px;
   border-color: var(--focus);
 }
 .hint { color: var(--slate); font-size: .75rem; margin-top: .35rem; }
-.form-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
 .inline-form { display: inline-flex; margin: 0; }
 
 /* ---------- Pesan ---------- */
@@ -384,18 +387,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
 }
 .login-form { width: min(460px, 100%); margin: 0; text-align: start; }
 .login-form h2 { margin-top: .15rem; }
-.login-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: .5rem 1.5rem;
-  margin: 1.25rem 0 0;
-  padding-top: 1rem;
-  border-top: 1px solid var(--hairline);
-  font-size: .75rem;
-}
-.login-meta .meta-item { display: flex; gap: .4rem; }
-.login-meta dt { color: var(--slate); font-weight: 500; }
-.login-meta dd { margin: 0; color: var(--ink); }
 
 /* ---------- Footer + anggota kelompok ---------- */
 .footer {

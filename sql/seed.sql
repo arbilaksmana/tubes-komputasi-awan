@@ -12,7 +12,7 @@ ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), nama = VALUES(nam
 -- jadi diisi ulang utuh setiap seed.
 DELETE FROM anggota;
 INSERT INTO anggota (nim, nama, peran) VALUES
-  ('102022580052', 'Muhammad Aqeel Jabbar', 'Ketua: Load Balancer, Web Server & Laporan'),
+  ('102022580052', 'Muhammad Aqeel Jabbar', 'Load Balancer, Web Server & Laporan'),
   ('102022580029', 'Arbi Laksmana Putra Rosydin', 'Database Server, Pengembangan Website & Pengujian');
 
 INSERT INTO alat (kode, nama, kategori, jumlah, kondisi, lokasi) VALUES

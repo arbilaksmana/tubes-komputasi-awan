@@ -27,7 +27,7 @@ Internet ──► [LB Nginx :80] ──► [Web-1 Apache/PHP badge "1"] ──�
 
 ```bash
 docker compose up -d --build
-# buka http://localhost:8080 — login: admin / admin123
+# buka http://localhost:8080 — login: admin / admin123, atau daftar akun baru di /register.php
 bash tests/smoke.sh          # uji otomatis termasuk failover
 docker compose down          # selesai (tambah -v untuk hapus data DB)
 ```
@@ -39,6 +39,6 @@ Ikuti `deploy/AWS-DEPLOY.md` berurutan: Security Group → 4 instance → DB →
 ## Sebelum demo/submit
 
 1. Ganti data anggota di `sql/seed.sql` dengan nama & NIM asli kelompok.
-2. Ganti password admin (`php -r "echo password_hash('password-baru', PASSWORD_DEFAULT);"`, update tabel `users`).
+2. Ganti password admin (`php -r "echo password_hash('password-baru', PASSWORD_DEFAULT);"`, update tabel `users`). User lain bisa mendaftar sendiri lewat `/register.php`.
 3. Samakan `APP_PASS` antara `setup-db.sh` dan `setup-web.sh`.
 4. Screenshot semua pengujian untuk laporan (`docs/laporan-kerangka.md`).

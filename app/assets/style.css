@@ -352,6 +352,8 @@ input:focus-visible, select:focus-visible, textarea:focus-visible {
   font-size: .875rem;
   font-weight: 600;
 }
+.error p { margin: 0 0 .25rem; }
+.error p:last-child { margin-bottom: 0; }
 .muted { color: var(--slate); font-size: .875rem; }
 .note { margin-top: 1.5rem; }
 

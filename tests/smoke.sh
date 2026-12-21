@@ -92,6 +92,29 @@ check "status jadi dikembalikan" 'echo "$BODY" | awk "BEGIN{RS=\"<tr>\"} /Tester
 curl -s -b "$JAR" -c "$JAR" -o "$OUT" -d "_csrf=$TOKEN&id=$PID" "$LB/peminjaman.php?action=hapus"
 check "peminjaman terhapus" '! curl -s -b "$JAR" -c "$JAR" "$LB/peminjaman.php" | grep -q "Tester Smoke"'
 
+echo "== T4c: register user baru =="
+USER="uji$(date +%s)"
+JAR2=$(mktemp)
+csrf2() { curl -s -b "$JAR2" -c "$JAR2" "$LB$1" | grep -o 'name="_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"//'; }
+T=$(csrf2 /register.php)
+CODE=$(curl -s -b "$JAR2" -c "$JAR2" -o "$OUT" -w '%{http_code}' \
+  -d "_csrf=$T&nama=Pengguna+Uji&username=$USER&password=rahasia123&password2=salah12345" "$LB/register.php")
+check "register password tidak cocok ditolak (200 + pesan) — dapat $CODE" '[ "$CODE" = "200" ] && grep -q "Ketik ulang password" "$OUT"'
+T=$(csrf2 /register.php)
+CODE=$(curl -s -b "$JAR2" -c "$JAR2" -o "$OUT" -w '%{http_code}' \
+  -d "_csrf=$T&nama=Pengguna+Uji&username=$USER&password=rahasia123&password2=rahasia123" "$LB/register.php")
+check "register akun baru (302) — dapat $CODE" '[ "$CODE" = "302" ]'
+BODY=$(curl -s -b "$JAR2" -c "$JAR2" "$LB/")
+check "otomatis login sebagai user baru" 'echo "$BODY" | grep -q "Dashboard" && echo "$BODY" | grep -q "Keluar ($USER)"'
+curl -s -b "$JAR2" -c "$JAR2" -o "$OUT" "$LB/logout.php"
+T=$(csrf2 /login.php)
+CODE=$(curl -s -b "$JAR2" -c "$JAR2" -o "$OUT" -w '%{http_code}' \
+  -d "_csrf=$T&username=$USER&password=rahasia123" "$LB/login.php")
+check "login ulang dengan user baru (302) — dapat $CODE" '[ "$CODE" = "302" ]'
+BODY=$(curl -s -b "$JAR2" -c "$JAR2" "$LB/")
+check "user baru bisa akses dashboard" 'echo "$BODY" | grep -q "Dashboard"'
+rm -f "$JAR2"
+
 echo "== T4b: anggota kelompok dari DB (di footer) =="
 HOME_BODY=$(curl -s -b "$JAR" -c "$JAR" "$LB/")
 check "footer memuat data anggota dari DB" 'echo "$HOME_BODY" | grep -q "team-item"'

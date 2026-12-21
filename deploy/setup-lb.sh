@@ -37,6 +37,10 @@ EOF
 
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/labku-lb /etc/nginx/sites-enabled/labku-lb
+
+# Satu worker: round-robin bergantian sejak request pertama (dengan
+# worker_processes auto, tiap worker mulai dari upstream pertama).
+sed -i 's/^worker_processes.*/worker_processes 1;/' /etc/nginx/nginx.conf
 nginx -t
 systemctl restart nginx
 systemctl enable nginx

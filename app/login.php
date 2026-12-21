@@ -45,7 +45,7 @@ render_header('Masuk');
       <input id="username" name="username" required autofocus autocomplete="username" autocapitalize="none" spellcheck="false">
       <label for="password">Password</label>
       <input id="password" name="password" type="password" required autocomplete="current-password">
-      <p class="hint" id="login-hint">Gunakan akun admin yang diberikan pengelola lab.</p>
+      <p class="hint" id="login-hint">Belum punya akun? <a href="/register.php">Daftar di sini</a>.</p>
       <div class="form-actions">
         <button class="btn" type="submit">Masuk</button>
       </div>

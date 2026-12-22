@@ -1,1099 +1,942 @@
-"""Generator template laporan Tugas Besar BBK3CAB3 (LabKu) dalam format .docx.
+#!/usr/bin/env python3
+"""Generator laporan Tugas Besar LabKu dalam format OOXML (.docx) native.
 
-Format mengikuti kebiasaan proposal akademik (Template Metodologi Penelitian
-2026): A4, margin 4/3/3/3 cm, Times New Roman 12pt, spasi 1,5, caption
-Gambar/Tabel bernomor Bab, TOC otomatis, daftar gambar/tabel/lampiran.
+Menulis langsung part XML WordprocessingML (document, styles, numbering,
+settings, footer) tanpa dependensi eksternal, sehingga semua daftar
+bernomor/berbutir memakai numbering.xml native (w:numPr) dan bisa diedit
+di Microsoft Word seperti dokumen biasa.
 
-Jalankan:  python docs/generate_laporan_docx.py
-Output:    docs/Laporan_Tugas_Besar_LabKu.docx
+Jalankan: python docs/generate_laporan_docx.py
+Hasil  : docs/Laporan_Tugas_Besar_LabKu.docx
 """
+from __future__ import annotations
 
-from docx import Document
-from docx.enum.section import WD_SECTION
-from docx.enum.style import WD_STYLE_TYPE
-from docx.enum.table import WD_ALIGN_VERTICAL, WD_TABLE_ALIGNMENT
-from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_BREAK
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
-from docx.shared import Cm, Pt, RGBColor
+import os
+import zipfile
+from xml.sax.saxutils import escape as _esc
 
-OUT = "docs/Laporan_Tugas_Besar_LabKu.docx"
-FONT = "Times New Roman"
-MONO = "Courier New"
-GREY = RGBColor(0x59, 0x59, 0x59)
+W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 
-GROUP = [
-    ("Muhammad Aqeel Jabbar", "102022580052"),
-    ("Arbi Laksmana Putra Rosydin", "102022580029"),
-]
-REPO = "https://github.com/arbilaksmana/tubes-komputasi-awan"
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Laporan_Tugas_Besar_LabKu.docx")
+
+# A4 (11906 x 16838 twip), margin kiri 4 cm, kanan/atas/bawah 3 cm.
+PG_W, PG_H = 11906, 16838
+MAR_L, MAR_R, MAR_T, MAR_B = 2268, 1701, 1701, 1701
+TEXT_W = PG_W - MAR_L - MAR_R  # 7937 twip
+
+BULLET_NUMID = 1
+ORDER_NUMID = 2
 
 
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
-
-def field_run(paragraph, instr, cached=""):
-    """Sisipkan field Word (TOC/PAGE/SEQ) dengan hasil cache opsional."""
-    r1 = paragraph.add_run()
-    fc = OxmlElement("w:fldChar")
-    fc.set(qn("w:fldCharType"), "begin")
-    r1._r.append(fc)
-
-    r2 = paragraph.add_run()
-    it = OxmlElement("w:instrText")
-    it.set(qn("xml:space"), "preserve")
-    it.text = instr
-    r2._r.append(it)
-
-    r3 = paragraph.add_run()
-    sep = OxmlElement("w:fldChar")
-    sep.set(qn("w:fldCharType"), "separate")
-    r3._r.append(sep)
-
-    if cached:
-        r4 = paragraph.add_run(cached)
-
-    r5 = paragraph.add_run()
-    end = OxmlElement("w:fldChar")
-    end.set(qn("w:fldCharType"), "end")
-    r5._r.append(end)
+# --------------------------------------------------------------------------- #
+# Low-level XML helpers
+# --------------------------------------------------------------------------- #
+def t(text: str) -> str:
+    return _esc(text)
 
 
-def set_font(run, name=FONT, size=12, bold=False, italic=False, color=None):
-    run.font.name = name
-    run.font.size = Pt(size)
-    run.bold = bold
-    run.italic = italic
-    if color is not None:
-        run.font.color.rgb = color
-    rpr = run._element.get_or_add_rPr()
-    rfonts = rpr.find(qn("w:rFonts"))
-    if rfonts is None:
-        rfonts = OxmlElement("w:rFonts")
-        rpr.append(rfonts)
-    for attr in ("w:ascii", "w:hAnsi", "w:cs"):
-        rfonts.set(qn(attr), name)
+def runs(text: str) -> str:
+    """Teks dengan markup **tebal** -> beberapa w:r."""
+    out = []
+    for i, seg in enumerate(text.split("**")):
+        if not seg:
+            continue
+        rpr = "<w:rPr><w:b/><w:bCs/></w:rPr>" if i % 2 else ""
+        out.append(f'<w:r>{rpr}<w:t xml:space="preserve">{t(seg)}</w:t></w:r>')
+    return "".join(out)
 
 
-def paragraph(doc, text="", style=None, align=None, size=12, bold=False,
-              italic=False, color=None, space_after=None, space_before=None,
-              line=None, keep_next=False):
-    p = doc.add_paragraph(style=style)
-    if text:
-        r = p.add_run(text)
-        set_font(r, size=size, bold=bold, italic=italic, color=color)
-    if align is not None:
-        p.alignment = align
-    pf = p.paragraph_format
-    if space_after is not None:
-        pf.space_after = Pt(space_after)
-    if space_before is not None:
-        pf.space_before = Pt(space_before)
-    if line is not None:
-        pf.line_spacing = line
+def p(text: str = "", style: str | None = None, numid: int | None = None,
+      ilvl: int = 0, keep_next: bool = False, extra_ppr: str = "",
+      page_break_before: bool = False) -> str:
+    ppr = []
+    if style:
+        ppr.append(f'<w:pStyle w:val="{style}"/>')
+    if page_break_before:
+        ppr.append("<w:pageBreakBefore/>")
     if keep_next:
-        pf.keep_with_next = True
-    return p
-
-
-def h1(doc, text):
-    p = doc.add_paragraph(style="Heading 1")
-    r = p.add_run(text)
-    set_font(r, size=12, bold=True, color=RGBColor(0, 0, 0))
-    return p
-
-
-def h2(doc, text):
-    p = doc.add_paragraph(style="Heading 2")
-    r = p.add_run(text)
-    set_font(r, size=12, bold=True, color=RGBColor(0, 0, 0))
-    return p
-
-
-def h3(doc, text):
-    p = doc.add_paragraph(style="Heading 3")
-    r = p.add_run(text)
-    set_font(r, size=12, bold=True, italic=True, color=RGBColor(0, 0, 0))
-    return p
-
-
-def body(doc, text):
-    return doc.add_paragraph(text)
-
-
-def numbered(doc, items):
-    for item in items:
-        p = doc.add_paragraph(item, style="List Number")
-        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-
-def bullets(doc, items):
-    for item in items:
-        p = doc.add_paragraph(item, style="List Bullet")
-        p.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-
-
-def code(doc, text):
-    p = doc.add_paragraph(style="Kode")
-    r = p.add_run(text)
-    set_font(r, name=MONO, size=9)
-    return p
-
-
-def caption(doc, kind, chapter, text):
-    """Caption otomatis: Gambar/Tabel <bab>-<SEQ> judul."""
-    p = doc.add_paragraph(style="Caption")
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(f"{kind} {chapter}-")
-    set_font(r, size=12)
-    field_run(p, f" SEQ {kind} \\* ARABIC \\s 1 ", "1")
-    r2 = p.add_run(f" {text}")
-    set_font(r2, size=12)
-    return p
-
-
-def figure_placeholder(doc, hint, chapter, text, source="Dokumentasi penulis (2026)"):
-    t = doc.add_table(rows=1, cols=1)
-    t.style = "Table Grid"
-    t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    t.autofit = False
-    row = t.rows[0]
-    row.height = Cm(5)
-    cell = row.cells[0]
-    cell.width = Cm(14)
-    cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    p = cell.paragraphs[0]
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    r = p.add_run(f"[Tempatkan gambar di sini: {hint}]")
-    set_font(r, size=10, italic=True, color=GREY)
-    caption(doc, "Gambar", chapter, text)
-    src = doc.add_paragraph()
-    src.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    rs = src.add_run(f"Sumber: {source}")
-    set_font(rs, size=10, italic=True)
-
-
-def make_table(doc, headers, rows, widths, header_bold=True):
-    t = doc.add_table(rows=1, cols=len(headers))
-    t.style = "Table Grid"
-    t.alignment = WD_TABLE_ALIGNMENT.CENTER
-    t.autofit = False
-
-    def fill(cell, text, bold=False, align=WD_ALIGN_PARAGRAPH.LEFT):
-        p = cell.paragraphs[0]
-        p.alignment = align
-        p.paragraph_format.space_before = Pt(2)
-        p.paragraph_format.space_after = Pt(2)
-        p.paragraph_format.line_spacing = 1.0
-        r = p.add_run(str(text))
-        set_font(r, size=11, bold=bold)
-
-    hdr = t.rows[0]
-    trPr = hdr._tr.get_or_add_trPr()
-    tbl_header = OxmlElement("w:tblHeader")
-    tbl_header.set(qn("w:val"), "true")
-    trPr.append(tbl_header)
-
-    for i, h in enumerate(headers):
-        fill(hdr.cells[i], h, bold=header_bold, align=WD_ALIGN_PARAGRAPH.CENTER)
-        hdr.cells[i].width = Cm(widths[i])
-
-    for row in rows:
-        cells = t.add_row().cells
-        for i, value in enumerate(row):
-            fill(cells[i], value)
-            cells[i].width = Cm(widths[i])
-
-    for row in t.rows:
-        for cell in row.cells:
-            cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    return t
-
-
-def toc_field(doc, instr, note):
-    p = doc.add_paragraph()
-    field_run(p, instr, note)
-    return p
-
-
-# --------------------------------------------------------------------------
-# Document setup
-# --------------------------------------------------------------------------
-
-doc = Document()
-doc.core_properties.title = "Laporan Tugas Besar Komputasi Awan - LabKu"
-doc.core_properties.author = "Muhammad Aqeel Jabbar; Arbi Laksmana Putra Rosydin"
-doc.core_properties.subject = "Implementasi Webserver Multi-Instance, Load Balancer, dan Database Server pada Amazon EC2"
-
-styles = doc.styles
-
-normal = styles["Normal"]
-normal.font.name = FONT
-normal.font.size = Pt(12)
-normal.paragraph_format.line_spacing = 1.5
-normal.paragraph_format.space_after = Pt(8)
-normal.paragraph_format.space_before = Pt(0)
-normal.paragraph_format.first_line_indent = Cm(0)
-normal.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
-normal.paragraph_format.widow_control = True
-
-for name, before, after, line in (("Heading 1", 0, 12, 1.0),
-                                  ("Heading 2", 12, 6, 1.15),
-                                  ("Heading 3", 10, 4, 1.15)):
-    st = styles[name]
-    st.font.name = FONT
-    st.font.size = Pt(12)
-    st.font.bold = name != "Heading 3"
-    st.font.italic = name == "Heading 3"
-    st.font.color.rgb = RGBColor(0, 0, 0)
-    st.paragraph_format.space_before = Pt(before)
-    st.paragraph_format.space_after = Pt(after)
-    st.paragraph_format.line_spacing = line
-    st.paragraph_format.keep_with_next = True
-    if name == "Heading 1":
-        st.paragraph_format.page_break_before = True
-        st.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    else:
-        st.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-cap = styles["Caption"]
-cap.font.name = FONT
-cap.font.size = Pt(12)
-cap.font.bold = False
-cap.font.italic = False
-cap.font.color.rgb = RGBColor(0, 0, 0)
-cap.paragraph_format.space_before = Pt(6)
-cap.paragraph_format.space_after = Pt(6)
-cap.paragraph_format.line_spacing = 1.0
-cap.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-lst = styles.add_style("Kode", WD_STYLE_TYPE.PARAGRAPH)
-lst.base_style = styles["Normal"]
-lst.font.name = MONO
-lst.font.size = Pt(9)
-lst.paragraph_format.line_spacing = 1.0
-lst.paragraph_format.space_before = Pt(4)
-lst.paragraph_format.space_after = Pt(8)
-lst.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-lst.paragraph_format.left_indent = Cm(0.3)
-lst.paragraph_format.keep_together = True
-pPr = lst.element.get_or_add_pPr()
-shd = OxmlElement("w:shd")
-shd.set(qn("w:val"), "clear")
-shd.set(qn("w:color"), "auto")
-shd.set(qn("w:fill"), "F2F2F2")
-pPr.append(shd)
-
-ref = styles.add_style("Daftar Pustaka", WD_STYLE_TYPE.PARAGRAPH)
-ref.base_style = styles["Normal"]
-ref.font.name = FONT
-ref.font.size = Pt(12)
-ref.paragraph_format.line_spacing = 1.0
-ref.paragraph_format.space_after = Pt(6)
-ref.paragraph_format.left_indent = Cm(1.27)
-ref.paragraph_format.first_line_indent = Cm(-1.27)
-ref.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-lamp = styles.add_style("Judul Lampiran", WD_STYLE_TYPE.PARAGRAPH)
-lamp.base_style = styles["Heading 1"]
-lamp.font.name = FONT
-lamp.font.size = Pt(12)
-lamp.font.bold = True
-lamp.font.color.rgb = RGBColor(0, 0, 0)
-lamp.paragraph_format.page_break_before = True
-lamp.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-ph = styles.add_style("Placeholder", WD_STYLE_TYPE.PARAGRAPH)
-ph.base_style = styles["Normal"]
-ph.font.name = FONT
-ph.font.size = Pt(12)
-ph.font.italic = True
-ph.font.color.rgb = GREY
-ph.paragraph_format.alignment = WD_ALIGN_PARAGRAPH.LEFT
-
-
-def page_setup(section):
-    section.page_width = Cm(21)
-    section.page_height = Cm(29.7)
-    section.left_margin = Cm(4)
-    section.right_margin = Cm(3)
-    section.top_margin = Cm(3)
-    section.bottom_margin = Cm(3)
-
-
-def page_numbering(section, fmt, start):
-    sectPr = section._sectPr
-    for el in sectPr.findall(qn("w:pgNumType")):
-        sectPr.remove(el)
-    pg = OxmlElement("w:pgNumType")
-    pg.set(qn("w:fmt"), fmt)
-    pg.set(qn("w:start"), str(start))
-    # sisipkan sesuai urutan skema CT_SectPr (sebelum cols/docGrid)
-    sectPr.insert_element_before(
-        pg, "w:cols", "w:formProt", "w:vAlign", "w:noEndNote", "w:titlePg",
-        "w:textDirection", "w:bidi", "w:rtlGutter", "w:docGrid",
-        "w:printerSettings", "w:sectPrChange")
-
-
-def footer_page_field(section):
-    section.footer.is_linked_to_previous = False
-    p = section.footer.paragraphs[0]
-    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    field_run(p, " PAGE \\* MERGEFORMAT ", "1")
-    for r in p.runs:
-        set_font(r, size=12)
-
-
-# ==========================================================================
-# SECTION 1 - HALAMAN JUDUL (tanpa nomor halaman)
-# ==========================================================================
-
-sec1 = doc.sections[0]
-page_setup(sec1)
-
-paragraph(doc, "TUGAS BESAR", align=WD_ALIGN_PARAGRAPH.CENTER, size=12,
-          bold=True, space_after=0, line=1.0)
-paragraph(doc, "MATA KULIAH BBK3CAB3 KOMPUTASI AWAN", align=WD_ALIGN_PARAGRAPH.CENTER,
-          size=12, bold=True, space_after=24, line=1.0)
-
-paragraph(doc, "IMPLEMENTASI WEBSERVER MULTI-INSTANCE DENGAN LOAD BALANCER DAN "
-               "DATABASE SERVER TERINTEGRASI PADA AMAZON EC2: STUDI KASUS "
-               "SISTEM PEMINJAMAN ALAT LABORATORIUM",
-          align=WD_ALIGN_PARAGRAPH.CENTER, size=14, bold=True, space_after=24)
-
-paragraph(doc, "[Logo Universitas Telkom]", align=WD_ALIGN_PARAGRAPH.CENTER,
-          size=10, italic=True, color=GREY, space_after=24)
-
-paragraph(doc, "Oleh:", align=WD_ALIGN_PARAGRAPH.CENTER, size=12, bold=True,
-          space_after=6, line=1.0)
-for nama, nim in GROUP:
-    paragraph(doc, nama, align=WD_ALIGN_PARAGRAPH.CENTER, size=12, space_after=0, line=1.0)
-    paragraph(doc, nim, align=WD_ALIGN_PARAGRAPH.CENTER, size=12, space_after=10, line=1.0)
-
-paragraph(doc, "Dosen Pengampu:", align=WD_ALIGN_PARAGRAPH.CENTER, size=12,
-          space_before=10, space_after=2, line=1.0)
-paragraph(doc, "MFA, DOT, SNG, TAR, MGY", align=WD_ALIGN_PARAGRAPH.CENTER, size=12,
-          space_after=30, line=1.0)
-
-for line_text in ("PROGRAM STUDI STRATA 1 SISTEM INFORMASI",
-                  "FAKULTAS REKAYASA INDUSTRI",
-                  "UNIVERSITAS TELKOM",
-                  "2026"):
-    paragraph(doc, line_text, align=WD_ALIGN_PARAGRAPH.CENTER, size=12,
-              bold=True, space_after=2, line=1.0)
-
-# ==========================================================================
-# SECTION 2 - FRONT MATTER (angka romawi)
-# ==========================================================================
-
-sec2 = doc.add_section(WD_SECTION.NEW_PAGE)
-page_setup(sec2)
-page_numbering(sec2, "lowerRoman", 2)
-footer_page_field(sec2)
-
-h1(doc, "ABSTRAK")
-body(doc, "Tugas Besar Komputasi Awan ini mengimplementasikan layanan web "
-          "peminjaman alat laboratorium (LabKu) pada empat instance Amazon EC2, "
-          "terdiri atas satu instance load balancer, dua instance webserver, dan "
-          "satu instance database server. Aplikasi dibangun dengan PHP dan MySQL, "
-          "menerapkan operasi CRUD, autentikasi, serta penyimpanan session di "
-          "basis data agar sesi login tetap konsisten ketika trafik dipindahkan "
-          "antar instance. Load balancer Nginx dikonfigurasi dengan algoritme "
-          "round-robin dan mekanisme failover sehingga layanan tetap tersedia "
-          "ketika salah satu webserver berhenti. Pengujian pada lingkungan "
-          "rehearsal lokal menunjukkan pembagian trafik bergantian antara instance "
-          "1 dan 2, session bertahan pada sepuluh permintaan berturut-turut, dan "
-          "seluruh permintaan tetap dilayani instance kedua saat webserver pertama "
-          "dihentikan. [Lengkapi bagian ini dengan hasil pengujian pada instance "
-          "AWS setelah deployment.]")
-p = doc.add_paragraph()
-r = p.add_run("Kata kunci: ")
-set_font(r, bold=True)
-r = p.add_run("komputasi awan, load balancer, Amazon EC2, MySQL, sistem peminjaman alat")
-set_font(r, italic=True)
-
-h1(doc, "KATA PENGANTAR")
-body(doc, "Puji syukur penulis panjatkan kepada Tuhan Yang Maha Esa atas selesainya "
-          "laporan Tugas Besar mata kuliah Komputasi Awan dengan judul "
-          "“Implementasi Webserver Multi-Instance dengan Load Balancer dan Database "
-          "Server Terintegrasi pada Amazon EC2”. Laporan ini disusun sebagai "
-          "dokumentasi konfigurasi dan hasil pengujian sistem LabKu yang dibangun "
-          "oleh kelompok penulis.")
-body(doc, "Penulis mengucapkan terima kasih kepada dosen pengampu mata kuliah "
-          "Komputasi Awan atas arahan selama proses pengerjaan, serta kepada seluruh "
-          "pihak yang membantu penyelesaian tugas besar ini. Penulis menyadari bahwa "
-          "laporan ini masih memiliki kekurangan sehingga kritik dan saran sangat "
-          "diharapkan.")
-p = doc.add_paragraph()
-p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-r = p.add_run("Bandung, Desember 2026")
-set_font(r)
-p = doc.add_paragraph()
-p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-r = p.add_run("Penulis")
-set_font(r)
-
-h1(doc, "DAFTAR ISI")
-p = doc.add_paragraph()
-r = p.add_run("[Klik kanan pada daftar ini, pilih Update Field, lalu pilih "
-              "Update entire table agar daftar isi terisi otomatis.]")
-set_font(r, size=10, italic=True, color=GREY)
-toc_field(doc, ' TOC \\o "1-3" \\h \\z \\u ', "Daftar isi akan muncul setelah field diperbarui.")
-
-h1(doc, "DAFTAR GAMBAR")
-p = doc.add_paragraph()
-r = p.add_run("[Klik kanan, pilih Update Field untuk memuat daftar gambar otomatis.]")
-set_font(r, size=10, italic=True, color=GREY)
-toc_field(doc, ' TOC \\h \\z \\c "Gambar" ', "Daftar gambar akan muncul setelah field diperbarui.")
-
-h1(doc, "DAFTAR TABEL")
-p = doc.add_paragraph()
-r = p.add_run("[Klik kanan, pilih Update Field untuk memuat daftar tabel otomatis.]")
-set_font(r, size=10, italic=True, color=GREY)
-toc_field(doc, ' TOC \\h \\z \\c "Tabel" ', "Daftar tabel akan muncul setelah field diperbarui.")
-
-h1(doc, "DAFTAR ISTILAH")
-make_table(doc,
-           ["Istilah", "Deskripsi", "Halaman"],
-           [
-               ["Instance", "Mesin virtual yang disediakan penyedia cloud untuk menjalankan layanan.", ""],
-               ["Load balancer", "Penyeimbang beban yang membagi permintaan ke beberapa webserver.", ""],
-               ["Round-robin", "Algoritme pembagian permintaan secara bergiliran ke setiap server.", ""],
-               ["Failover", "Mekanisme pengalihan trafik ke server lain ketika server aktif gagal.", ""],
-               ["Session", "Data status login pengguna yang disimpan di sisi server.", ""],
-               ["CRUD", "Create, Read, Update, Delete, operasi dasar pengelolaan data.", ""],
-               ["Security group", "Aturan firewall virtual yang mengatur trafik masuk dan keluar instance.", ""],
-               ["Rehearsal", "Simulasi arsitektur di komputer lokal sebelum deployment ke cloud.", ""],
-           ],
-           [4.0, 8.0, 2.0])
-
-h1(doc, "DAFTAR SINGKATAN")
-make_table(doc,
-           ["Singkatan", "Kepanjangan", "Halaman"],
-           [
-               ["AWS", "Amazon Web Services", ""],
-               ["EC2", "Elastic Compute Cloud", ""],
-               ["AMI", "Amazon Machine Image", ""],
-               ["VPC", "Virtual Private Cloud", ""],
-               ["SG", "Security Group", ""],
-               ["LB", "Load Balancer", ""],
-               ["DB", "Database", ""],
-               ["PDO", "PHP Data Objects", ""],
-               ["SSH", "Secure Shell", ""],
-               ["SCP", "Secure Copy Protocol", ""],
-               ["UI", "User Interface", ""],
-               ["NIM", "Nomor Induk Mahasiswa", ""],
-           ],
-           [3.0, 9.0, 2.0])
-
-h1(doc, "DAFTAR LAMPIRAN")
-p = doc.add_paragraph()
-r = p.add_run("[Klik kanan, pilih Update Field untuk memuat daftar lampiran otomatis.]")
-set_font(r, size=10, italic=True, color=GREY)
-toc_field(doc, ' TOC \\h \\z \\t "Judul Lampiran,1" ',
-          "Daftar lampiran akan muncul setelah field diperbarui.")
-
-# ==========================================================================
-# SECTION 3 - ISI (angka arab)
-# ==========================================================================
-
-sec3 = doc.add_section(WD_SECTION.NEW_PAGE)
-page_setup(sec3)
-page_numbering(sec3, "decimal", 1)
-footer_page_field(sec3)
-
-# ---------------------------------------------------------------- BAB I
-h1(doc, "BAB I PENDAHULUAN DAN PERSIAPAN")
-
-h2(doc, "I.1 Latar Belakang")
-body(doc, "Layanan berbasis web telah menjadi antarmuka utama berbagai proses "
-          "organisasi, termasuk pengelolaan inventaris laboratorium. Pada mata "
-          "kuliah Komputasi Awan, mahasiswa dituntut mengimplementasikan tiga "
-          "komponen infrastruktur secara nyata, yaitu webserver yang berjalan pada "
-          "instance, database server pada instance terpisah, dan load balancer "
-          "dengan minimal dua jalur instance (Tim Pengampu BBK3CAB3, 2026). "
-          "Ketiga komponen tersebut harus dibuktikan melalui konfigurasi dan "
-          "demonstrasi, bukan sekadar rancangan konseptual.")
-body(doc, "Arsitektur yang hanya menggunakan satu webserver memiliki kelemahan "
-          "mendasar, yaitu single point of failure. Ketika instance tersebut "
-          "berhenti, mengalami gangguan jaringan, atau menerima beban berlebih, "
-          "seluruh layanan tidak dapat diakses. Load balancer mengatasi masalah ini "
-          "dengan membagi permintaan dari pengguna ke beberapa webserver sehingga "
-          "ketersediaan layanan meningkat dan beban kerja terdistribusi (Nginx, "
-          "n.d.). Agar pembagian trafik dapat dibuktikan, setiap halaman aplikasi "
-          "menampilkan penanda instance yang melayani permintaan tersebut.")
-body(doc, "Sistem yang dikembangkan pada tugas besar ini adalah LabKu, aplikasi "
-          "peminjaman alat laboratorium yang menyediakan autentikasi pengguna, "
-          "pengelolaan inventaris alat, pencatatan peminjaman, serta pendaftaran "
-          "akun baru. Seluruh data disimpan pada satu database MySQL yang dipakai "
-          "bersama oleh kedua webserver (integrated database). Pendekatan ini "
-          "dipilih karena sederhana, konsisten, dan diizinkan oleh ketentuan tugas "
-          "besar, sekaligus memungkinkan session login disimpan terpusat di basis "
-          "data sehingga pengguna tidak ter-logout ketika trafik berpindah "
-          "instance.")
-body(doc, "Berdasarkan kondisi tersebut, laporan ini mendokumentasikan rancangan "
-          "arsitektur, konfigurasi dari awal hingga selesai, serta hasil pengujian "
-          "webserver multi-instance dengan load balancer dan database server "
-          "terintegrasi pada Amazon EC2.")
-
-h2(doc, "I.2 Rumusan Masalah")
-numbered(doc, [
-    "Bagaimana merancang arsitektur webserver multi-instance dengan load balancer "
-    "dan database server terintegrasi pada Amazon EC2?",
-    "Bagaimana mengonfigurasi instance webserver, database server, dan load "
-    "balancer sehingga aplikasi LabKu dapat diakses melalui satu alamat?",
-    "Bagaimana membuktikan bahwa load balancer membagi trafik ke kedua webserver "
-    "dan layanan tetap tersedia ketika salah satu webserver berhenti?",
-])
-
-h2(doc, "I.3 Tujuan")
-numbered(doc, [
-    "Mengimplementasikan aplikasi web LabKu yang memiliki operasi CRUD dan "
-    "terhubung ke database server pada instance terpisah.",
-    "Mengonfigurasi load balancer Nginx dengan dua jalur webserver serta "
-    "membuktikan pembagian trafik melalui penanda instance pada antarmuka.",
-    "Menguji dan menganalisis perilaku failover, konsistensi session, dan "
-    "konektivitas basis data pada arsitektur yang dibangun.",
-])
-
-h2(doc, "I.4 Batasan Penelitian")
-numbered(doc, [
-    "Penelitian ini hanya mencakup aplikasi LabKu dan tidak membahas sistem "
-    "informasi laboratorium lain di luar lingkup peminjaman alat.",
-    "Infrastruktur dijalankan pada empat instance Amazon EC2 dalam satu VPC, "
-    "dengan satu instance load balancer, dua instance webserver, dan satu "
-    "instance database server.",
-    "Database server menggunakan satu basis data MySQL terintegrasi, bukan "
-    "replikasi exact copy antar instance.",
-    "Pengujian dilakukan pada skenario fungsional (round-robin, failover, CRUD, "
-    "session), tidak mencakup uji beban berskala besar maupun uji penetrasi.",
-    "Hasil penelitian hanya berlaku pada konfigurasi dan lingkungan yang "
-    "digunakan dalam tugas besar ini.",
-])
-
-h2(doc, "I.5 Manfaat Penelitian")
-numbered(doc, [
-    "Bagi penulis, tugas besar ini menjadi latihan mengonfigurasi layanan cloud "
-    "nyata mulai dari instance, jaringan, basis data, hingga load balancer.",
-    "Bagi laboratorium, aplikasi LabKu dapat digunakan sebagai contoh pencatatan "
-    "peminjaman alat yang terpusat dan dapat diakses melalui satu alamat.",
-    "Bagi pembaca, laporan ini menyediakan langkah konfigurasi dan skenario "
-    "pengujian yang dapat direplikasi untuk kebutuhan serupa.",
-])
-
-h2(doc, "I.6 Persiapan")
-body(doc, "Persiapan penelitian mencakup penyediaan akun cloud, instance, dan "
-          "perangkat lunak pendukung. Seluruh instance menggunakan sistem operasi "
-          "Ubuntu Server 24.04 LTS dan berada dalam satu Virtual Private Cloud "
-          "(VPC) agar dapat saling berkomunikasi melalui alamat IP privat. Spesifikasi "
-          "instance yang digunakan ditunjukkan pada Tabel I-1, sedangkan perangkat "
-          "lunak yang dipasang ditunjukkan pada Tabel I-2.")
-caption(doc, "Tabel", "I", "Spesifikasi instance yang digunakan")
-make_table(doc,
-           ["No", "Peran", "Nama Instance", "Tipe", "Sistem Operasi"],
-           [
-               ["1", "Load balancer", "labku-lb", "t3.micro", "Ubuntu Server 24.04 LTS"],
-               ["2", "Webserver 1", "labku-web-1", "t3.micro", "Ubuntu Server 24.04 LTS"],
-               ["3", "Webserver 2", "labku-web-2", "t3.micro", "Ubuntu Server 24.04 LTS"],
-               ["4", "Database server", "labku-db", "t3.micro", "Ubuntu Server 24.04 LTS"],
-           ],
-           [1.0, 3.0, 3.2, 2.0, 4.8])
-p = doc.add_paragraph()
-r = p.add_run("[Sesuaikan tipe instance dengan kuota akun AWS yang digunakan, "
-              "misalnya t2.micro pada AWS Academy.]")
-set_font(r, size=10, italic=True, color=GREY)
-
-caption(doc, "Tabel", "I", "Perangkat lunak yang digunakan")
-make_table(doc,
-           ["No", "Perangkat Lunak", "Versi", "Fungsi"],
-           [
-               ["1", "Nginx", "1.27", "Load balancer dan reverse proxy"],
-               ["2", "Apache HTTP Server", "2.4", "Webserver pada instance web"],
-               ["3", "PHP", "8.3", "Menjalankan aplikasi LabKu (ekstensi pdo_mysql)"],
-               ["4", "MySQL", "8.0", "Database server terintegrasi"],
-               ["5", "Docker dan Docker Compose", "28", "Rehearsal arsitektur di komputer lokal"],
-               ["6", "Git", "2.51", "Version control kode dan konfigurasi"],
-           ],
-           [1.0, 4.2, 2.0, 6.8])
-body(doc, "Kode aplikasi, skrip konfigurasi, dan pengujian otomatis disimpan pada "
-          "repositori GitHub kelompok dengan alamat " + REPO + ". Akun admin awal "
-          "yang disediakan pada data seed adalah admin dengan kata sandi admin123, "
-          "sedangkan pengguna lain dapat mendaftar melalui halaman register.")
-
-h2(doc, "I.7 Sistematika Penulisan")
-body(doc, "Laporan ini disusun dengan sistematika yang ditunjukkan pada Tabel I-3.")
-caption(doc, "Tabel", "I", "Sistematika penulisan laporan")
-make_table(doc,
-           ["Bab", "Isi"],
-           [
-               ["Bab I", "Pendahuluan dan persiapan penelitian"],
-               ["Bab II", "Alur rencana proses dan rencana pengujian"],
-               ["Bab III", "Konfigurasi dari awal hingga selesai"],
-               ["Bab IV", "Hasil dan analisis pengujian"],
-               ["Bab V", "Kesimpulan dan saran"],
-           ],
-           [2.0, 12.0])
-
-# ---------------------------------------------------------------- BAB II
-h1(doc, "BAB II ALUR RENCANA PROSES DAN PENGUJIAN")
-
-h2(doc, "II.1 Arsitektur Sistem")
-body(doc, "Arsitektur sistem terdiri atas empat instance yang saling terhubung "
-          "dalam satu VPC. Pengguna mengakses satu alamat publik pada instance "
-          "load balancer, kemudian Nginx meneruskan permintaan secara bergiliran ke "
-          "webserver 1 atau webserver 2. Kedua webserver menjalankan kode aplikasi "
-          "yang sama dan mengakses satu database MySQL pada instance terpisah. "
-          "Bentuk arsitektur yang diusulkan ditunjukkan pada Gambar II-1.")
-figure_placeholder(doc, "diagram arsitektur 4 instance (pengguna, load balancer, "
-                        "web 1, web 2, database)", "II",
-                   "Arsitektur sistem LabKu pada Amazon EC2")
-body(doc, "Pada Gambar II-1 terlihat bahwa hanya instance load balancer yang "
-          "menerima trafik publik melalui port 80. Instance webserver hanya dapat "
-          "diakses dari security group load balancer, sedangkan instance database "
-          "hanya menerima koneksi port 3306 dari security group webserver. "
-          "Pembatasan ini menjaga agar tidak ada jalur akses langsung dari internet "
-          "ke lapisan aplikasi maupun basis data.")
-
-h2(doc, "II.2 Alur Rencana Proses")
-body(doc, "Pengerjaan tugas besar dilakukan melalui tahapan berikut agar setiap "
-          "komponen dapat diuji secara terpisah sebelum diintegrasikan.")
-numbered(doc, [
-    "Menyiapkan akun AWS, region, key pair, dan VPC.",
-    "Membuat tiga security group: sg-lb, sg-web, dan sg-db.",
-    "Meluncurkan empat instance sesuai peran pada Tabel I-1.",
-    "Mengonfigurasi database server, membuat basis data, tabel, dan akun aplikasi "
-    "yang dibatasi per alamat IP webserver.",
-    "Men-deploy kode aplikasi pada kedua webserver dengan nilai INSTANCE_ID yang "
-    "berbeda, lalu memverifikasi koneksi ke database.",
-    "Mengonfigurasi load balancer Nginx dan memverifikasi pembagian trafik melalui "
-    "endpoint health.",
-    "Menjalankan skenario pengujian T1 sampai T8 dan mendokumentasikan hasilnya.",
-])
-
-h2(doc, "II.3 Rencana Pengujian")
-body(doc, "Pengujian dirancang untuk membuktikan setiap ketentuan teknis tugas "
-          "besar, mulai dari konektivitas basis data hingga perilaku failover. "
-          "Rencana pengujian ditunjukkan pada Tabel II-1. Setiap pengujian "
-          "menyertakan bukti berupa keluaran perintah atau tangkapan layar.")
-caption(doc, "Tabel", "II", "Rencana pengujian sistem")
-make_table(doc,
-           ["Kode", "Pengujian", "Langkah Singkat", "Hasil yang Diharapkan"],
-           [
-               ["T1", "Konektivitas basis data", "Akses health.php pada kedua webserver",
-                "Kedua instance melaporkan db bernilai up"],
-               ["T2", "Round-robin load balancer", "Enam permintaan health.php melalui load balancer",
-                "Instance bergantian 1, 2, 1, 2, 1, 2"],
-               ["T3", "CRUD melalui load balancer", "Tambah, ubah, dan hapus alat serta peminjaman",
-                "Data tersimpan dan konsisten di kedua instance"],
-               ["T4", "Session lintas instance", "Login lalu muat ulang halaman sepuluh kali",
-                "Tetap login meskipun instance berganti"],
-               ["T5", "Failover", "Hentikan Apache pada webserver 1",
-                "Layanan tetap hidup, semua permintaan dilayani webserver 2"],
-               ["T6", "Recovery", "Nyalakan kembali webserver 1",
-                "Trafik kembali bergantian ke kedua instance"],
-               ["T7", "Isolasi basis data", "Coba koneksi port 3306 dari luar",
-                "Koneksi ditolak karena hanya sg-web yang diizinkan"],
-               ["T8", "Isolasi webserver", "Akses port 80 webserver langsung dari internet",
-                "Akses ditolak karena hanya sg-lb yang diizinkan"],
-           ],
-           [1.2, 3.6, 4.8, 4.4])
-
-h2(doc, "II.4 Pembagian Tugas")
-body(doc, "Pembagian tugas anggota kelompok ditunjukkan pada Tabel II-2. Setiap "
-          "anggota bertanggung jawab pada komponen yang berbeda agar konfigurasi "
-          "dapat dijelaskan secara individual saat demonstrasi.")
-caption(doc, "Tabel", "II", "Pembagian tugas anggota kelompok")
-make_table(doc,
-           ["No", "Nama", "NIM", "Kontribusi"],
-           [
-               ["1", "Muhammad Aqeel Jabbar", "102022580052",
-                "Load balancer, webserver, dan penyusunan laporan"],
-               ["2", "Arbi Laksmana Putra Rosydin", "102022580029",
-                "Database server, pengembangan aplikasi, dan pengujian"],
-           ],
-           [1.0, 4.6, 3.0, 5.4])
-
-h2(doc, "II.5 Lingkungan Rehearsal Lokal")
-body(doc, "Sebelum deployment ke AWS, arsitektur diuji pada lingkungan rehearsal "
-          "lokal untuk memastikan konfigurasi load balancer dan aplikasi berfungsi. "
-          "Lingkungan ini terdiri atas satu container MySQL, dua proses PHP yang "
-          "mewakili dua webserver dengan nilai INSTANCE_ID berbeda, dan satu "
-          "container Nginx sebagai load balancer. Berkas docker-compose.yml "
-          "menjalankan kedua webserver dari satu image yang sama (labku-web:1.0) "
-          "agar konsisten dengan prinsip satu kode aplikasi untuk banyak instance.")
-
-# ---------------------------------------------------------------- BAB III
-h1(doc, "BAB III KONFIGURASI DARI AWAL HINGGA SELESAI")
-
-h2(doc, "III.1 Pembuatan Security Group")
-body(doc, "Security group dibuat terlebih dahulu agar instance hanya dapat "
-          "berkomunikasi sesuai perannya. Tiga security group yang digunakan adalah "
-          "sg-lb untuk instance load balancer, sg-web untuk kedua webserver, dan "
-          "sg-db untuk instance database. Aturan masuk yang diterapkan ditunjukkan "
-          "pada Tabel III-1.")
-caption(doc, "Tabel", "III", "Aturan inbound security group")
-make_table(doc,
-           ["Security Group", "Protokol/Port", "Sumber", "Fungsi"],
-           [
-               ["sg-lb", "TCP 80", "0.0.0.0/0", "Akses publik ke load balancer"],
-               ["sg-lb", "TCP 22", "IP administrator", "SSH ke instance"],
-               ["sg-web", "TCP 80", "sg-lb", "Trafik hanya dari load balancer"],
-               ["sg-web", "TCP 22", "IP administrator", "SSH ke instance"],
-               ["sg-db", "TCP 3306", "sg-web", "Koneksi basis data dari webserver"],
-               ["sg-db", "TCP 22", "IP administrator", "SSH ke instance"],
-           ],
-           [3.0, 2.6, 3.4, 5.0])
-figure_placeholder(doc, "tangkapan layar aturan inbound sg-lb, sg-web, sg-db",
-                   "III", "Aturan security group pada AWS Management Console")
-body(doc, "Aturan pada Tabel III-1 memastikan bahwa port 80 pada webserver tidak "
-          "terbuka ke internet dan port 3306 pada database hanya menerima koneksi "
-          "dari kedua webserver. Dengan demikian, satu-satunya jalur masuk pengguna "
-          "adalah melalui load balancer.")
-
-h2(doc, "III.2 Peluncuran Instance")
-body(doc, "Empat instance diluncurkan menggunakan AMI Ubuntu Server 24.04 LTS "
-          "dengan key pair yang sama, lalu masing-masing dipasangi security group "
-          "sesuai perannya. Alamat IP privat setiap instance dicatat untuk dipakai "
-          "pada konfigurasi database, webserver, dan load balancer. Daftar instance "
-          "beserta alamat IP ditunjukkan pada Tabel III-2.")
-caption(doc, "Tabel", "III", "Daftar instance dan alamat IP")
-make_table(doc,
-           ["Instance", "Peran", "Private IP", "Public IP"],
-           [
-               ["labku-lb", "Load balancer", "[isi]", "[isi]"],
-               ["labku-web-1", "Webserver", "[isi]", "[isi]"],
-               ["labku-web-2", "Webserver", "[isi]", "[isi]"],
-               ["labku-db", "Database", "[isi]", "[isi]"],
-           ],
-           [3.0, 3.0, 4.0, 4.0])
-p = doc.add_paragraph()
-r = p.add_run("[Isi tabel dengan alamat IP aktual setelah instance diluncurkan. "
-              "Alamat publik AWS dapat berubah setelah instance dihentikan dan "
-              "dinyalakan kembali.]")
-set_font(r, size=10, italic=True, color=GREY)
-
-h2(doc, "III.3 Konfigurasi Database Server")
-body(doc, "Database server dipasangi MySQL 8.0 dan dikonfigurasi agar hanya "
-          "mendengarkan pada alamat IP privat instance. Skrip setup-db.sh membuat "
-          "basis data labku, menjalankan skema dan data seed, lalu membuat akun "
-          "labapp yang hanya boleh terhubung dari dua alamat IP webserver. Perintah "
-          "yang dijalankan pada instance database ditunjukkan pada Kode III-1.")
-code(doc, "# dijalankan pada instance labku-db\n"
-          "sudo APP_PASS='kata-sandi-kuat' bash deploy/setup-db.sh \\\n"
-          "     172.31.10.11 172.31.10.12\n\n"
-          "# hasil konfigurasi MySQL (ringkas)\n"
-          "[mysqld]\n"
-          "bind-address = 172.31.10.20\n\n"
-          "CREATE USER 'labapp'@'172.31.10.11' IDENTIFIED BY '...';\n"
-          "CREATE USER 'labapp'@'172.31.10.12' IDENTIFIED BY '...';\n"
-          "GRANT SELECT, INSERT, UPDATE, DELETE ON labku.* TO 'labapp'@'172.31.10.11';")
-p = doc.add_paragraph()
-r = p.add_run("Kode III-1 Konfigurasi database server")
-set_font(r, size=10, italic=True, color=GREY, )
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-body(doc, "Basis data labku terdiri atas lima tabel yang mendukung autentikasi, "
-          "data anggota kelompok, inventaris, transaksi peminjaman, dan session. "
-          "Struktur tabel tersebut ditunjukkan pada Tabel III-3.")
-caption(doc, "Tabel", "III", "Struktur tabel basis data labku")
-make_table(doc,
-           ["Tabel", "Kolom Utama", "Fungsi"],
-           [
-               ["users", "id, username, password_hash, nama", "Akun pengguna dan autentikasi"],
-               ["anggota", "id, nim, nama, peran", "Data anggota kelompok pada footer"],
-               ["alat", "id, kode, nama, kategori, jumlah, kondisi, lokasi", "Inventaris alat laboratorium"],
-               ["peminjaman", "id, alat_id, peminjam, nim, tgl_pinjam, tgl_kembali, status", "Transaksi peminjaman"],
-               ["sessions", "id, data, updated_at", "Session PHP lintas instance"],
-           ],
-           [2.6, 6.4, 5.0])
-
-h2(doc, "III.4 Konfigurasi Webserver")
-body(doc, "Kedua webserver memasang Apache dan PHP dengan ekstensi pdo_mysql. "
-          "Skrip setup-web.sh menyalin kode aplikasi ke direktori web, mengatur "
-          "variabel lingkungan koneksi basis data, dan menentukan INSTANCE_ID yang "
-          "berbeda untuk setiap instance. Perintah yang dijalankan pada webserver "
-          "ditunjukkan pada Kode III-2.")
-code(doc, "# webserver 1\n"
-          "sudo APP_PASS='kata-sandi-kuat' bash deploy/setup-web.sh 172.31.10.20 1\n\n"
-          "# webserver 2\n"
-          "sudo APP_PASS='kata-sandi-kuat' bash deploy/setup-web.sh 172.31.10.20 2\n\n"
-          "# potongan konfigurasi Apache\n"
-          "<VirtualHost *:80>\n"
-          "    DocumentRoot /var/www/html\n"
-          "    SetEnv DB_HOST 172.31.10.20\n"
-          "    SetEnv DB_NAME labku\n"
-          "    SetEnv INSTANCE_ID 1\n"
-          "</VirtualHost>")
-p = doc.add_paragraph()
-r = p.add_run("Kode III-2 Konfigurasi webserver")
-set_font(r, size=10, italic=True, color=GREY)
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-body(doc, "Nilai INSTANCE_ID dibaca aplikasi dari variabel lingkungan dan "
-          "ditampilkan sebagai penanda instance pada header setiap halaman. Kode "
-          "aplikasi yang sama digunakan pada kedua instance sehingga pembaruan "
-          "cukup dilakukan sekali pada repositori, sedangkan perbedaan perilaku "
-          "hanya berasal dari variabel lingkungan tersebut.")
-
-h2(doc, "III.5 Konfigurasi Load Balancer")
-body(doc, "Instance load balancer memasang Nginx dan dikonfigurasi sebagai reverse "
-          "proxy dengan dua upstream, yaitu kedua alamat IP privat webserver. "
-          "Konfigurasi tersebut ditunjukkan pada Kode III-3. Algoritme yang "
-          "digunakan adalah round-robin bawaan Nginx, sedangkan mekanisme failover "
-          "memanfaatkan parameter max_fails, fail_timeout, dan proxy_next_upstream.")
-code(doc, "upstream labku_web {\n"
-          "    server 172.31.10.11:80 max_fails=2 fail_timeout=5s;\n"
-          "    server 172.31.10.12:80 max_fails=2 fail_timeout=5s;\n"
-          "}\n\n"
-          "server {\n"
-          "    listen 80 default_server;\n"
-          "    location / {\n"
-          "        proxy_pass http://labku_web;\n"
-          "        proxy_set_header Host $host;\n"
-          "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n"
-          "        proxy_next_upstream error timeout http_502 http_503 http_504;\n"
-          "        proxy_connect_timeout 3s;\n"
-          "        proxy_read_timeout 15s;\n"
-          "    }\n"
-          "}")
-p = doc.add_paragraph()
-r = p.add_run("Kode III-3 Konfigurasi load balancer Nginx")
-set_font(r, size=10, italic=True, color=GREY)
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-body(doc, "Nginx dijalankan dengan satu worker process agar pembagian trafik "
-          "bergantian terlihat sejak permintaan pertama. Ketika worker process "
-          "lebih dari satu, setiap worker memulai round-robin dari upstream "
-          "pertama sehingga beberapa permintaan awal dapat terlihat selalu menuju "
-          "instance yang sama.")
-
-h2(doc, "III.6 Kode Inti Aplikasi")
-body(doc, "Aplikasi LabKu menggunakan PDO dengan prepared statement untuk seluruh "
-          "operasi basis data. Salah satu bagian penting adalah session handler "
-          "yang menyimpan session di tabel sessions sehingga status login tidak "
-          "bergantung pada instance yang melayani permintaan. Potongan kode "
-          "tersebut ditunjukkan pada Kode III-4.")
-code(doc, "final class DbSessionHandler implements SessionHandlerInterface {\n"
-          "    public function read(string $id): string|false {\n"
-          "        $st = db()->prepare('SELECT data FROM sessions WHERE id = ?');\n"
-          "        $st->execute([$id]);\n"
-          "        return $st->fetch()['data'] ?? '';\n"
-          "    }\n"
-          "    public function write(string $id, string $data): bool {\n"
-          "        db()->prepare('INSERT INTO sessions (id, data, updated_at)\n"
-          "            VALUES (?, ?, NOW())\n"
-          "            ON DUPLICATE KEY UPDATE data = VALUES(data)')->execute([$id, $data]);\n"
-          "        return true;\n"
-          "    }\n"
-          "}")
-p = doc.add_paragraph()
-r = p.add_run("Kode III-4 Session handler berbasis basis data")
-set_font(r, size=10, italic=True, color=GREY)
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-h2(doc, "III.7 Verifikasi Pasca Konfigurasi")
-body(doc, "Setelah seluruh layanan berjalan, verifikasi dilakukan menggunakan "
-          "endpoint health.php yang melaporkan status koneksi basis data dan "
-          "instance yang melayani permintaan. Perintah verifikasi ditunjukkan pada "
-          "Kode III-5.")
-code(doc, "# dari komputer pengguna\n"
-          "for i in 1 2 3 4 5 6; do\n"
-          "  curl -s http://<IP_PUBLIK_LOAD_BALANCER>/health.php\n"
-          "  echo\n"
-          "done\n\n"
-          "# contoh keluaran\n"
-          '{"status":"ok","instance":"1","db":"up"}\n'
-          '{"status":"ok","instance":"2","db":"up"}')
-p = doc.add_paragraph()
-r = p.add_run("Kode III-5 Verifikasi konektivitas dan load balancing")
-set_font(r, size=10, italic=True, color=GREY)
-p.alignment = WD_ALIGN_PARAGRAPH.CENTER
-
-# ---------------------------------------------------------------- BAB IV
-h1(doc, "BAB IV HASIL DAN ANALISIS PENGUJIAN")
-
-h2(doc, "IV.1 Hasil Pengujian")
-body(doc, "Pengujian dijalankan sesuai rencana pada Tabel II-1. Hasil yang "
-          "diperoleh pada lingkungan rehearsal lokal dan hasil pada instance AWS "
-          "dirangkum pada Tabel IV-1. Kolom hasil AWS diisi setelah deployment "
-          "selesai agar laporan memuat bukti dari lingkungan cloud yang sebenarnya.")
-caption(doc, "Tabel", "IV", "Hasil pengujian sistem")
-make_table(doc,
-           ["Kode", "Pengujian", "Hasil Rehearsal Lokal", "Hasil pada AWS"],
-           [
-               ["T1", "Konektivitas basis data", "Kedua instance melaporkan db bernilai up", "[isi]"],
-               ["T2", "Round-robin", "Urutan instance 1, 2, 1, 2, 1, 2", "[isi]"],
-               ["T3", "CRUD melalui load balancer", "Seluruh operasi berhasil, data konsisten", "[isi]"],
-               ["T4", "Session lintas instance", "10 dari 10 permintaan tetap login", "[isi]"],
-               ["T5", "Failover", "Webserver 1 dihentikan, 4 dari 4 permintaan dilayani webserver 2", "[isi]"],
-               ["T6", "Recovery", "Trafik kembali bergantian setelah webserver 1 dinyalakan", "[isi]"],
-               ["T7", "Isolasi basis data", "Port 3306 tidak terbuka ke publik sesuai aturan security group", "[isi]"],
-               ["T8", "Isolasi webserver", "Port 80 webserver tidak dapat diakses langsung", "[isi]"],
-           ],
-           [1.2, 3.6, 6.4, 2.8])
-figure_placeholder(doc, "tangkapan layar hasil curl health.php melalui load balancer "
-                        "yang menunjukkan instance 1 dan 2 bergantian",
-                   "IV", "Bukti pembagian trafik round-robin pada load balancer")
-figure_placeholder(doc, "tangkapan layar halaman aplikasi saat webserver 1 dihentikan "
-                        "dan penanda instance menunjukkan webserver 2",
-                   "IV", "Bukti failover ketika salah satu webserver berhenti")
-body(doc, "Pengujian otomatis pada lingkungan rehearsal juga dijalankan melalui "
-          "skrip tests/smoke.sh. Skrip tersebut mencakup pemeriksaan round-robin, "
-          "login, session lintas instance, operasi CRUD alat dan peminjaman, "
-          "pendaftaran pengguna baru, serta penolakan permintaan tanpa token CSRF. "
-          "Seluruh 23 pemeriksaan dinyatakan lulus.")
-
-h2(doc, "IV.2 Analisis Load Balancing")
-body(doc, "Hasil pengujian T2 menunjukkan bahwa permintaan melalui load balancer "
-          "dilayani secara bergantian oleh kedua webserver. Perilaku ini sesuai "
-          "dengan algoritme round-robin Nginx yang memilih upstream berikutnya "
-          "untuk setiap permintaan baru. Penanda instance pada header halaman "
-          "mempermudah verifikasi karena pengguna dapat melihat instance yang "
-          "melayani permintaan tanpa membuka log server.")
-body(doc, "Pembagian trafik juga terlihat pada antarmuka aplikasi ketika halaman "
-          "dimuat ulang beberapa kali; badge INSTANCE berganti antara 1 dan 2. "
-          "Dengan konfigurasi satu worker process, urutan pergantian konsisten "
-          "sejak permintaan pertama sehingga bukti pengujian mudah "
-          "didokumentasikan.")
-
-h2(doc, "IV.3 Analisis Failover")
-body(doc, "Pada pengujian T5, layanan Apache pada webserver 1 dihentikan. "
-          "Load balancer mendeteksi kegagalan koneksi, menandai upstream tersebut "
-          "gagal sementara, lalu mengalihkan seluruh permintaan ke webserver 2. "
-          "Empat permintaan berturut-turut tetap memperoleh respons dengan status "
-          "ok dan penanda instance 2. Perilaku ini menunjukkan bahwa parameter "
-          "max_fails dan fail_timeout bekerja sesuai konfigurasi.")
-body(doc, "Setelah webserver 1 dinyalakan kembali, load balancer mencoba "
-          "menggunakan upstream tersebut pada kesempatan berikutnya. Pengujian T6 "
-          "menunjukkan trafik kembali bergantian setelah masa fail_timeout "
-          "berakhir. Mekanisme ini membuat layanan tetap tersedia meskipun terjadi "
-          "gangguan pada salah satu instance webserver.")
-
-h2(doc, "IV.4 Analisis Session dan Konsistensi Data")
-body(doc, "Karena kedua webserver memakai satu basis data, session login disimpan "
-          "pada tabel sessions dan dibaca oleh instance mana pun yang melayani "
-          "permintaan. Pengujian T4 menunjukkan pengguna tetap login pada sepuluh "
-          "permintaan berturut-turut meskipun instance yang melayani berganti. "
-          "Tanpa penyimpanan session terpusat, pengguna akan ter-logout setiap kali "
-          "trafik berpindah instance.")
-body(doc, "Konsistensi data juga terjaga karena seluruh operasi CRUD diarahkan ke "
-          "satu database yang sama. Perubahan yang dilakukan melalui webserver 1 "
-          "langsung terlihat ketika halaman dimuat melalui webserver 2. Dengan "
-          "demikian, integrated database memenuhi kebutuhan konsistensi untuk "
-          "skenario tugas besar ini.")
-
-h2(doc, "IV.5 Pembahasan Keterbatasan")
-body(doc, "Arsitektur yang dibangun masih memiliki dua titik kegagalan tunggal, "
-          "yaitu instance load balancer dan instance database. Jika salah satu "
-          "instance tersebut berhenti, layanan akan terganggu meskipun kedua "
-          "webserver dalam keadaan sehat. Keterbatasan ini dapat diatasi pada "
-          "pengembangan lanjutan dengan layanan load balancer terkelola dan basis "
-          "data terkelola yang memiliki replika.")
-body(doc, "Selain itu, pengujian belum mencakup beban trafik besar, pengujian "
-          "keamanan, dan penggunaan HTTPS. Konfigurasi saat ini difokuskan pada "
-          "pembuktian ketentuan tugas besar, yaitu webserver pada instance, "
-          "database server pada instance, dan load balancer dengan dua jalur "
-          "instance.")
-
-# ---------------------------------------------------------------- BAB V
-h1(doc, "BAB V KESIMPULAN DAN SARAN")
-
-h2(doc, "V.1 Kesimpulan")
-body(doc, "Berdasarkan perancangan, konfigurasi, dan pengujian yang telah "
-          "dilakukan, dapat disimpulkan sebagai berikut.")
-numbered(doc, [
-    "Aplikasi LabKu berhasil diimplementasikan dengan operasi CRUD, autentikasi, "
-    "pendaftaran pengguna, dan koneksi ke database MySQL pada instance terpisah.",
-    "Load balancer Nginx dengan dua jalur webserver terbukti membagi trafik secara "
-    "bergantian, yang ditunjukkan oleh penanda instance pada antarmuka dan "
-    "keluaran endpoint health.",
-    "Failover berjalan sesuai rancangan karena layanan tetap dapat diakses ketika "
-    "salah satu webserver dihentikan, dan trafik kembali normal setelah instance "
-    "tersebut dipulihkan.",
-    "Penyimpanan session di basis data menjaga status login pengguna meskipun "
-    "permintaan dilayani oleh instance yang berbeda.",
-])
-
-h2(doc, "V.2 Saran")
-numbered(doc, [
-    "Mengganti load balancer pada satu instance dengan layanan terkelola seperti "
-    "Application Load Balancer agar tidak menjadi titik kegagalan tunggal.",
-    "Menggunakan basis data terkelola dengan replika untuk meningkatkan "
-    "ketersediaan dan melakukan pencadangan otomatis.",
-    "Menambahkan HTTPS, pembatasan akses administratif yang lebih ketat, dan "
-    "penggantian kata sandi bawaan sebelum sistem digunakan secara nyata.",
-    "Melakukan pengujian beban dan pemantauan terpusat untuk mengukur kinerja "
-    "ketika jumlah pengguna meningkat.",
-])
-
-# ---------------------------------------------------------------- DAFTAR PUSTAKA
-h1(doc, "DAFTAR PUSTAKA")
-for item in [
-    "Amazon Web Services. (n.d.). Amazon EC2 user guide for Linux instances. "
-    "Retrieved December 20, 2026, from https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/",
-    "Docker. (n.d.). Compose file reference. Retrieved December 20, 2026, from "
-    "https://docs.docker.com/compose/compose-file/",
-    "Nginx. (n.d.). NGINX reverse proxy. Retrieved December 20, 2026, from "
-    "https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/",
-    "Oracle. (n.d.). MySQL 8.0 reference manual. Retrieved December 20, 2026, from "
-    "https://dev.mysql.com/doc/refman/8.0/en/",
-    "PHP Group. (n.d.). PDO::__construct. Retrieved December 20, 2026, from "
-    "https://www.php.net/manual/en/pdo.construct.php",
-    "Tim Pengampu BBK3CAB3. (2026). Panduan Tugas Besar BBK3CAB3 Komputasi Awan. "
-    "Program Studi Sistem Informasi, Universitas Telkom.",
-]:
-    p = doc.add_paragraph(item, style="Daftar Pustaka")
-
-# ---------------------------------------------------------------- LAMPIRAN
-p = doc.add_paragraph(style="Judul Lampiran")
-r = p.add_run("LAMPIRAN A DOKUMENTASI PENGUJIAN")
-set_font(r, size=12, bold=True)
-body(doc, "Lampiran ini memuat tangkapan layar pengujian T1 sampai T8 yang "
-          "disebutkan pada Bab IV. Setiap gambar diberi keterangan sesuai kode "
-          "pengujian agar mudah ditelusuri.")
-for i, (kode, judul) in enumerate([
-        ("T1", "Konektivitas basis data pada kedua webserver"),
-        ("T2", "Round-robin melalui load balancer"),
-        ("T3", "Operasi CRUD melalui load balancer"),
-        ("T4", "Session lintas instance"),
-        ("T5", "Failover saat webserver 1 dihentikan"),
-        ("T6", "Recovery setelah webserver 1 dinyalakan"),
-        ("T7", "Isolasi basis data"),
-        ("T8", "Isolasi webserver")], start=1):
-    figure_placeholder(doc, f"tangkapan layar pengujian {kode}", "A",
-                       f"Pengujian {kode}: {judul}")
-
-p = doc.add_paragraph(style="Judul Lampiran")
-r = p.add_run("LAMPIRAN B KONFIGURASI LENGKAP")
-set_font(r, size=12, bold=True)
-body(doc, "Berkas konfigurasi lengkap tersedia pada repositori " + REPO +
-          ". Berkas utama yang digunakan dalam pengerjaan tugas besar ini adalah "
-          "sebagai berikut.")
-bullets(doc, [
-    "deploy/setup-db.sh untuk konfigurasi database server dan akun aplikasi.",
-    "deploy/setup-web.sh untuk konfigurasi Apache, PHP, dan variabel lingkungan.",
-    "deploy/setup-lb.sh untuk konfigurasi Nginx sebagai load balancer.",
-    "sql/schema.sql dan sql/seed.sql untuk struktur dan data awal basis data.",
-    "docker-compose.yml untuk rehearsal arsitektur pada komputer lokal.",
-    "tests/smoke.sh untuk pengujian otomatis alur aplikasi.",
-])
-
-p = doc.add_paragraph(style="Judul Lampiran")
-r = p.add_run("LAMPIRAN C DOKUMENTASI PENGGUNAAN AI")
-set_font(r, size=12, bold=True)
-body(doc, "Sesuai ketentuan transparansi etika akademik, lampiran ini memuat "
-          "tangkapan layar penggunaan alat bantu AI selama pengerjaan, mencakup "
-          "instruksi yang diberikan dan keluaran yang dimanfaatkan. [Tempel "
-          "tangkapan layar prompt dan output AI di sini, lalu jelaskan bagian mana "
-          "yang digunakan dan bagaimana hasilnya disunting.]")
-figure_placeholder(doc, "tangkapan layar percakapan dengan alat bantu AI", "C",
-                   "Dokumentasi penggunaan alat bantu AI")
-
-# Minta Word memperbarui semua field (TOC, SEQ) saat dokumen dibuka
-settings = doc.settings.element
-uf = settings.find(qn("w:updateFields"))
-if uf is None:
-    uf = OxmlElement("w:updateFields")
-    settings.insert(0, uf)
-uf.set(qn("w:val"), "true")
-
-doc.save(OUT)
-print("saved:", OUT)
+        ppr.append("<w:keepNext/>")
+    if numid:
+        ppr.append(
+            f'<w:numPr><w:ilvl w:val="{ilvl}"/><w:numId w:val="{numid}"/></w:numPr>'
+        )
+    if extra_ppr:
+        ppr.append(extra_ppr)
+    ppr_xml = f"<w:pPr>{''.join(ppr)}</w:pPr>" if ppr else ""
+    body = runs(text) if text else ""
+    return f"<w:p>{ppr_xml}{body}</w:p>"
+
+
+def bullets(items: list[str], ilvl: int = 0) -> str:
+    return "".join(
+        p(it, style="ListParagraph", numid=BULLET_NUMID, ilvl=ilvl) for it in items
+    )
+
+
+def numbered(items: list[str], ilvl: int = 0) -> str:
+    return "".join(
+        p(it, style="ListParagraph", numid=ORDER_NUMID, ilvl=ilvl) for it in items
+    )
+
+
+def caption(text: str, keep_next: bool = False) -> str:
+    return p(text, style="Caption", keep_next=keep_next)
+
+
+def figure(label: str, cap: str, height_cm: float = 5.0) -> str:
+    """Kotak placeholder gambar (border putus-putus) + caption di bawahnya."""
+    twips = int(height_cm * 567)
+    border = (
+        '<w:pBdr>'
+        '<w:top w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
+        '<w:left w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
+        '<w:bottom w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
+        '<w:right w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
+        '</w:pBdr>'
+        f'<w:shd w:val="clear" w:color="auto" w:fill="F5F5F7"/>'
+        f'<w:spacing w:before="120" w:after="0" w:line="{twips}" w:lineRule="exact"/>'
+        '<w:jc w:val="center"/>'
+    )
+    box = p(label, style="Placeholder", keep_next=True, extra_ppr=border)
+    return box + caption(cap)
+
+
+def code(lines_: list[str]) -> str:
+    """Blok kode monospace satu paragraf, baris dipisah w:br antar-run."""
+    parts = []
+    for i, line in enumerate(lines_):
+        parts.append(f'<w:r><w:t xml:space="preserve">{t(line)}</w:t></w:r>')
+        if i < len(lines_) - 1:
+            parts.append("<w:r><w:br/></w:r>")
+    return (
+        '<w:p><w:pPr><w:pStyle w:val="Kode"/></w:pPr>'
+        + "".join(parts)
+        + "</w:p>"
+    )
+
+
+def _cell(text: str, bold: bool = False, center: bool = False, fill: str | None = None) -> str:
+    tcpr = "<w:tcPr>"
+    if fill:
+        tcpr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+    tcpr += '<w:vAlign w:val="center"/></w:tcPr>'
+    jc = '<w:jc w:val="center"/>' if center else ""
+    ppr = f'<w:pPr><w:pStyle w:val="TableText"/>{jc}</w:pPr>'
+    body = runs(f"**{text}**" if bold else text)
+    return f"<w:tc>{tcpr}<w:p>{ppr}{body}</w:p></w:tc>"
+
+
+def table(header: list[str], rows: list[list[str]], widths: list[float] | None = None) -> str:
+    ncol = len(header)
+    if widths is None:
+        widths = [1.0] * ncol
+    total = sum(widths)
+    cols = [int(TEXT_W * w / total) for w in widths]
+    cols[-1] += TEXT_W - sum(cols)  # koreksi pembulatan
+
+    grid = "".join(f'<w:gridCol w:w="{c}"/>' for c in cols)
+
+    def make_row(cells: list[str], head: bool = False) -> str:
+        trpr = "<w:trPr><w:cantSplit/>" + ("<w:tblHeader/>" if head else "") + "</w:trPr>"
+        tcs = "".join(
+            _cell(c, bold=head, center=head, fill="D9D9D9" if head else None)
+            for c in cells
+        )
+        return f"<w:tr>{trpr}{tcs}</w:tr>"
+
+    borders = (
+        "<w:tblBorders>"
+        + "".join(
+            f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+            for side in ("top", "left", "bottom", "right", "insideH", "insideV")
+        )
+        + "</w:tblBorders>"
+    )
+    tblpr = (
+        '<w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/>'
+        + borders
+        + '<w:tblLayout w:type="fixed"/>'
+        + '<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="85" w:type="dxa"/>'
+        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tblCellMar>'
+        + '</w:tblPr>'
+    )
+    body = make_row(header, head=True) + "".join(make_row(r) for r in rows)
+    return f"<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>"
+
+
+def field(instr: str, placeholder: str, dirty: bool = False) -> str:
+    dirty_attr = ' w:dirty="true"' if dirty else ""
+    return (
+        f'<w:r><w:fldChar w:fldCharType="begin"{dirty_attr}/></w:r>'
+        f'<w:r><w:instrText xml:space="preserve"> {t(instr)} </w:instrText></w:r>'
+        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        f'<w:r><w:t xml:space="preserve">{t(placeholder)}</w:t></w:r>'
+        '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    )
+
+
+def sect_pr(section: int) -> str:
+    page = '<w:pgSz w:w="%d" w:h="%d"/>' % (PG_W, PG_H)
+    mar = (
+        f'<w:pgMar w:top="{MAR_T}" w:right="{MAR_R}" w:bottom="{MAR_B}" '
+        f'w:left="{MAR_L}" w:header="851" w:footer="992" w:gutter="0"/>'
+    )
+    grid = '<w:docGrid w:linePitch="360"/>'
+    if section == 1:  # cover: tanpa nomor halaman
+        return f"<w:sectPr>{page}{mar}{grid}</w:sectPr>"
+    if section == 2:  # front matter: romawi
+        return (
+            f'<w:sectPr><w:footerReference w:type="default" r:id="rId4"/>{page}{mar}'
+            f'<w:pgNumType w:fmt="lowerRoman" w:start="1"/>{grid}</w:sectPr>'
+        )
+    # body: arab mulai 1
+    return (
+        f'<w:sectPr><w:footerReference w:type="default" r:id="rId5"/>{page}{mar}'
+        f'<w:pgNumType w:fmt="decimal" w:start="1"/>{grid}</w:sectPr>'
+    )
+
+
+def section_break(section: int) -> str:
+    return f"<w:p><w:pPr>{sect_pr(section)}</w:pPr></w:p>"
+
+
+# --------------------------------------------------------------------------- #
+# Dokumen
+# --------------------------------------------------------------------------- #
+def build_body() -> str:
+    out: list[str] = []
+
+    # ---------------- Cover ----------------
+    out.append(p("LAPORAN TUGAS BESAR", style="CoverKicker"))
+    out.append(p("MATA KULIAH KOMPUTASI AWAN", style="CoverKicker"))
+    out.append(p("", style="CoverGap"))
+    out.append(p(
+        "IMPLEMENTASI WEBSERVER ON INSTANCE, DATABASE SERVER ON INSTANCE, "
+        "DAN LOAD BALANCER PADA AMAZON EC2 UNTUK APLIKASI LABKU",
+        style="CoverTitle",
+    ))
+    out.append(p("", style="CoverGap"))
+    out.append(p("Oleh:", style="CoverText"))
+    out.append(p("**Muhammad Aqeel Jabbar** (102022580052)", style="CoverText"))
+    out.append(p("**Arbi Laksmana Putra Rosydin** (102022580029)", style="CoverText"))
+    out.append(p("", style="CoverGap"))
+    out.append(p("Dosen Pengampu: [Nama Dosen Pengampu]", style="CoverText"))
+    out.append(p("", style="CoverGap"))
+    out.append(p("PROGRAM STUDI STRATA 1 SISTEM INFORMASI", style="CoverText"))
+    out.append(p("FAKULTAS REKAYASA INDUSTRI", style="CoverText"))
+    out.append(p("UNIVERSITAS TELKOM", style="CoverText"))
+    out.append(p("2026", style="CoverText"))
+    out.append(section_break(1))
+
+    # ---------------- Daftar Isi ----------------
+    out.append(p("DAFTAR ISI", style="FrontTitle"))
+    toc = p(
+        "",
+        style="TOCPlaceholder",
+        extra_ppr="",
+    ).replace(
+        "</w:p>",
+        field('TOC \\o "1-2" \\h \\z \\u',
+              "Daftar isi akan diperbarui otomatis saat field diperbarui "
+              "(klik kanan > Update Field).", dirty=True)
+        + "</w:p>",
+    )
+    out.append(toc)
+    out.append(section_break(2))
+
+    # ---------------- BAB I ----------------
+    out.append(p("BAB I PENDAHULUAN DAN PERSIAPAN", style="Heading1"))
+    out.append(p(
+        "Bab ini menjelaskan latar belakang, tujuan, ruang lingkup, arsitektur, dan "
+        "kebutuhan persiapan implementasi tiga materi wajib Komputasi Awan, yaitu "
+        "webserver on instance, database server on instance, dan load balancer."
+    ))
+
+    out.append(p("I.1 Latar Belakang", style="Heading2"))
+    out.append(p(
+        "Tugas Besar Komputasi Awan menuntut implementasi tiga materi utama pada "
+        "instance cloud provider: webserver on instance, database server on instance, "
+        "dan load balancer dengan minimal dua jalur instance. Website yang dibangun "
+        "wajib memiliki fitur CRUD yang terhubung ke database server."
+    ))
+    out.append(p(
+        "Sebagai studi kasus dipilih **LabKu**, aplikasi web peminjaman alat laboratorium "
+        "berbasis PHP dan MySQL. Aplikasi menyediakan login, pendaftaran pengguna, "
+        "pengelolaan data alat, transaksi peminjaman, serta menampilkan data anggota "
+        "kelompok yang dibaca dari database. Setiap halaman menampilkan penanda instance "
+        "(Web-1 atau Web-2) yang melayani request sehingga kinerja load balancer dapat "
+        "dibuktikan secara langsung."
+    ))
+
+    out.append(p("I.2 Tujuan", style="Heading2"))
+    out.append(p("Tujuan tugas besar ini adalah sebagai berikut:"))
+    out.append(numbered([
+        "Mengimplementasikan webserver pada dua instance terpisah yang mengakses satu database server.",
+        "Mengimplementasikan database server pada instance tersendiri yang hanya dapat diakses oleh kedua webserver.",
+        "Mengimplementasikan load balancer yang membagi trafik ke dua jalur webserver dan tetap melayani saat salah satu instance gagal.",
+        "Menguji dan menganalisis konfigurasi melalui skenario pengujian yang terukur.",
+    ]))
+
+    out.append(p("I.3 Ruang Lingkup", style="Heading2"))
+    out.append(p("Ruang lingkup implementasi dibatasi pada ketentuan berikut:"))
+    out.append(bullets([
+        "Cloud provider Amazon EC2 (Ubuntu 24.04 LTS); seluruh instance berada pada satu VPC dan subnet.",
+        "Webserver Apache 2.4 dengan PHP 8.3 yang menjalankan aplikasi LabKu.",
+        "Database MySQL 8.0 pada satu instance terpusat (integrated database).",
+        "Load balancer Nginx 1.27 sebagai reverse proxy dengan dua upstream webserver.",
+        "Pengujian difokuskan pada pembagian trafik, failover, konsistensi data, dan keamanan akses jaringan; pengujian beban besar dan HTTPS produksi tidak termasuk.",
+    ]))
+
+    out.append(p("I.4 Arsitektur Sistem", style="Heading2"))
+    out.append(p(
+        "Arsitektur sistem terdiri atas tiga lapisan yang berjalan pada instance terpisah. "
+        "Pengguna mengakses alamat publik load balancer; load balancer meneruskan request "
+        "secara bergiliran ke Web-1 atau Web-2; kedua webserver membaca dan menulis data "
+        "pada satu database server melalui jaringan privat VPC. Bentuk arsitektur "
+        "ditunjukkan pada Gambar I-1."
+    ))
+    out.append(figure(
+        "[Tempatkan gambar: diagram arsitektur LB -> Web-1/Web-2 -> DB pada VPC]",
+        "Gambar I-1 Arsitektur sistem pada Amazon EC2",
+        height_cm=5.5,
+    ))
+    out.append(p(
+        "Gambar I-1 menunjukkan bahwa tidak ada webserver yang menyimpan data aplikasi "
+        "secara lokal. Sesi login disimpan pada tabel sessions di database sehingga "
+        "pengguna tetap masuk meskipun request berikutnya dilayani instance yang berbeda."
+    ))
+
+    out.append(p("I.5 Persiapan", style="Heading2"))
+    out.append(p(
+        "Persiapan dimulai dengan menyiapkan akun cloud, key pair SSH, dan security group, "
+        "kemudian membuat empat instance EC2 (satu load balancer, dua webserver, satu "
+        "database server). Kebutuhan minimum setiap komponen dirangkum pada Tabel I-1."
+    ))
+    out.append(caption("Tabel I-1 Kebutuhan persiapan implementasi", keep_next=True))
+    out.append(table(
+        ["Komponen", "Jumlah", "Spesifikasi / Peran"],
+        [
+            ["Instance EC2", "4", "t3.micro, Ubuntu 24.04 LTS: lb, web1, web2, db"],
+            ["Webserver", "2", "Apache 2.4 + PHP 8.3 (mod_php), aplikasi LabKu"],
+            ["Database server", "1", "MySQL 8.0, basis data labku"],
+            ["Load balancer", "1", "Nginx 1.27, reverse proxy round-robin"],
+            ["Jaringan", "1", "VPC + subnet, security group per peran instance"],
+            ["Repositori kode", "1", "GitHub arbilaksmana/tubes-komputasi-awan"],
+        ],
+        widths=[1.1, 0.5, 2.6],
+    ))
+    out.append(p(""))
+    out.append(p(
+        "Seluruh konfigurasi disimpan sebagai skrip pada folder deploy/ sehingga dapat "
+        "dijalankan ulang pada instance baru. Skrip menerima alamat IP privat sebagai "
+        "argumen sehingga aturan security group dan hak akses database dapat disesuaikan "
+        "tanpa mengubah kode aplikasi."
+    ))
+
+    # ---------------- BAB II ----------------
+    out.append(p("BAB II ALUR RENCANA PROSES DAN PENGUJIAN", style="Heading1"))
+    out.append(p(
+        "Bab ini menguraikan urutan pengerjaan dari penyiapan instance hingga pengujian, "
+        "beserta skenario pengujian yang menjadi dasar penilaian pada Bab IV."
+    ))
+
+    out.append(p("II.1 Alur Rencana Proses", style="Heading2"))
+    out.append(p("Tahapan pengerjaan tugas besar dilakukan dengan urutan sebagai berikut:"))
+    out.append(numbered([
+        "Menyiapkan VPC, security group, dan empat instance EC2 (lb, web1, web2, db).",
+        "Mengunggah repositori dan menjalankan deploy/setup-db.sh pada instance database.",
+        "Menjalankan deploy/setup-web.sh pada Web-1 (INSTANCE_ID 1) dan Web-2 (INSTANCE_ID 2).",
+        "Menjalankan deploy/setup-lb.sh pada instance load balancer.",
+        "Memverifikasi konektivitas dari load balancer ke kedua webserver melalui health.php.",
+        "Menjalankan pengujian fungsional login, registrasi, dan CRUD data.",
+        "Menjalankan pengujian load balancing, failover, dan konsistensi sesi.",
+        "Mencatat hasil pengujian dan menganalisisnya pada Bab IV.",
+    ]))
+
+    out.append(p("II.2 Rencana Pengujian", style="Heading2"))
+    out.append(p(
+        "Pengujian disusun untuk membuktikan ketiga materi wajib berjalan sesuai ketentuan. "
+        "Skenario dan kriteria lulus setiap pengujian ditunjukkan pada Tabel II-1."
+    ))
+    out.append(caption("Tabel II-1 Rencana pengujian konfigurasi", keep_next=True))
+    out.append(table(
+        ["Kode", "Skenario", "Kriteria Lulus"],
+        [
+            ["T1", "Web-1 dan Web-2 diakses langsung melalui IP privatnya",
+             "Kedua instance mengembalikan halaman LabKu dengan badge instance masing-masing"],
+            ["T2", "health.php diakses melalui load balancer",
+             "Respons memuat db: up dari instance yang melayani"],
+            ["T3", "Enam request berurutan ke alamat load balancer",
+             "Instance yang melayani bergantian 1, 2, 1, 2, 1, 2 (round-robin)"],
+            ["T4", "Login dan CRUD data melalui alamat load balancer",
+             "Data tersimpan pada database dan terbaca sama dari kedua instance"],
+            ["T5", "Sesi login diuji melewati dua instance berbeda",
+             "Pengguna tetap login pada instance mana pun"],
+            ["T6", "Web-1 dihentikan, lalu request dikirim ke load balancer",
+             "Respons tetap HTTP 200 dari Web-2"],
+            ["T7", "Web-1 dinyalakan kembali",
+             "Trafik kembali terbagi ke kedua instance"],
+            ["T8", "Koneksi MySQL dari host yang tidak terdaftar",
+             "Koneksi ditolak; akun aplikasi hanya berlaku untuk dua IP webserver"],
+        ],
+        widths=[0.45, 2.0, 2.6],
+    ))
+    out.append(p(""))
+
+    # ---------------- BAB III ----------------
+    out.append(p("BAB III KONFIGURASI DARI AWAL HINGGA SELESAI", style="Heading1"))
+    out.append(p(
+        "Bab ini mendokumentasikan konfigurasi setiap instance sesuai urutan pengerjaan. "
+        "Seluruh perintah dijalankan pada Ubuntu 24.04 LTS dan menggunakan alamat IP privat "
+        "VPC sebagai contoh."
+    ))
+
+    out.append(p("III.1 Penyiapan Instance dan Jaringan", style="Heading2"))
+    out.append(p(
+        "Empat instance EC2 dibuat pada subnet yang sama agar dapat saling berkomunikasi "
+        "melalui alamat IP privat. Setiap peran memiliki security group tersendiri sehingga "
+        "hanya port yang diperlukan yang terbuka."
+    ))
+    out.append(caption("Tabel III-1 Alokasi instance dan port", keep_next=True))
+    out.append(table(
+        ["Instance", "Peran", "Port yang dibuka"],
+        [
+            ["labku-lb", "Load balancer", "22 (SSH), 80 (HTTP dari publik)"],
+            ["labku-web1", "Webserver 1", "22, 80 (hanya dari security group lb)"],
+            ["labku-web2", "Webserver 2", "22, 80 (hanya dari security group lb)"],
+            ["labku-db", "Database server", "22, 3306 (hanya dari security group web1 dan web2)"],
+        ],
+        widths=[0.9, 1.2, 2.6],
+    ))
+    out.append(p(""))
+    out.append(bullets([
+        "Security group load balancer hanya membuka port 80 ke publik; webserver dan database tidak memiliki jalur HTTP dari internet.",
+        "Port 3306 hanya menerima koneksi dari dua IP privat webserver, dan MySQL diatur bind-address ke IP privat instance.",
+        "Seluruh instance menggunakan SSH key pair; autentikasi password SSH dinonaktifkan.",
+    ]))
+
+    out.append(p("III.2 Konfigurasi Database Server", style="Heading2"))
+    out.append(p(
+        "Skrip setup-db.sh memasang MySQL, membatasi bind-address ke IP privat, memuat "
+        "skema dan data awal, lalu membuat akun aplikasi yang hanya diizinkan dari dua IP "
+        "webserver. Perintah dijalankan pada instance labku-db."
+    ))
+    out.append(code([
+        "sudo bash deploy/setup-db.sh 172.31.10.11 172.31.10.12",
+        "# Langkah di dalam skrip:",
+        "#   apt-get install -y mysql-server",
+        "#   bind-address = <IP_PRIVAT_DB>  pada /etc/mysql/mysql.conf.d/labku.cnf",
+        "#   mysql < sql/schema.sql && mysql < sql/seed.sql",
+        "#   CREATE USER 'labapp'@'<IP_WEB_1>'; CREATE USER 'labapp'@'<IP_WEB_2>';",
+        "#   GRANT SELECT, INSERT, UPDATE, DELETE ON labku.* TO masing-masing akun",
+    ]))
+    out.append(p(
+        "Basis data labku terdiri atas tabel users, anggota, alat, peminjaman, dan sessions. "
+        "Tabel sessions menyimpan sesi login agar dapat dibaca oleh kedua webserver."
+    ))
+    out.append(code([
+        "CREATE TABLE sessions (",
+        "  id         VARCHAR(128) PRIMARY KEY,",
+        "  data       TEXT NOT NULL,",
+        "  updated_at INT UNSIGNED NOT NULL",
+        ");",
+    ]))
+
+    out.append(p("III.3 Konfigurasi Webserver", style="Heading2"))
+    out.append(p(
+        "Kedua instance webserver menjalankan konfigurasi yang sama; perbedaannya hanya "
+        "pada nilai INSTANCE_ID. Skrip setup-web.sh memasang Apache dan PHP, menyalin "
+        "aplikasi ke /var/www/html, lalu menulis konfigurasi virtual host berisi koneksi "
+        "database dan nomor instance."
+    ))
+    out.append(code([
+        "# Web-1",
+        "sudo bash deploy/setup-web.sh 172.31.10.20 1",
+        "# Web-2",
+        "sudo bash deploy/setup-web.sh 172.31.10.20 2",
+        "",
+        "# /etc/apache2/sites-available/000-default.conf",
+        "<VirtualHost *:80>",
+        "    DocumentRoot /var/www/html",
+        "    SetEnv DB_HOST 172.31.10.20",
+        "    SetEnv DB_NAME labku",
+        "    SetEnv DB_USER labapp",
+        "    SetEnv DB_PASS <password aplikasi>",
+        "    SetEnv INSTANCE_ID 1",
+        "    <Directory /var/www/html>",
+        "        AllowOverride None",
+        "        Require all granted",
+        "    </Directory>",
+        "</VirtualHost>",
+    ]))
+
+    out.append(p("III.4 Konfigurasi Load Balancer", style="Heading2"))
+    out.append(p(
+        "Load balancer menggunakan Nginx dengan upstream berisi dua alamat IP privat "
+        "webserver. Skrip setup-lb.sh memasang Nginx, menulis konfigurasi berikut, lalu "
+        "mengatur worker_processes menjadi 1 agar pembagian round-robin bergantian sejak "
+        "request pertama."
+    ))
+    out.append(code([
+        "upstream labku_web {",
+        "    server 172.31.10.11:80 max_fails=2 fail_timeout=5s;",
+        "    server 172.31.10.12:80 max_fails=2 fail_timeout=5s;",
+        "}",
+        "",
+        "server {",
+        "    listen 80 default_server;",
+        "    server_name _;",
+        "    location / {",
+        "        proxy_pass http://labku_web;",
+        "        proxy_set_header Host $host;",
+        "        proxy_set_header X-Real-IP $remote_addr;",
+        "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",
+        "        proxy_next_upstream error timeout http_502 http_503 http_504;",
+        "        proxy_connect_timeout 3s;",
+        "        proxy_read_timeout 15s;",
+        "    }",
+        "}",
+    ]))
+    out.append(p(
+        "Parameter max_fails dan fail_timeout menyebabkan instance yang gagal dianggap "
+        "tidak tersedia sementara sehingga request berikutnya dialihkan ke instance lain."
+    ))
+
+    out.append(p("III.5 Konfigurasi Aplikasi", style="Heading2"))
+    out.append(p(
+        "Aplikasi LabKu ditulis dengan PHP native dan PDO tanpa framework. Konfigurasi "
+        "dibaca dari environment yang disetel pada virtual host, sedangkan seluruh query "
+        "menggunakan prepared statement. Fitur utama aplikasi dirangkum berikut."
+    ))
+    out.append(bullets([
+        "Autentikasi: login, registrasi akun pengguna baru dengan password_hash (bcrypt), dan logout.",
+        "Data alat: tambah, ubah, hapus, dan pencarian alat laboratorium.",
+        "Peminjaman: pengajuan, persetujuan, penolakan, dan pengembalian alat.",
+        "Penanda instance: badge INSTANCE 1/2 pada header dan keterangan Web-N pada footer.",
+    ]))
+
+    out.append(p("III.6 Keamanan dan Operasional", style="Heading2"))
+    out.append(p(
+        "Konfigurasi keamanan diterapkan pada lapisan jaringan, database, dan aplikasi "
+        "agar setiap komponen hanya dapat diakses sesuai perannya."
+    ))
+    out.append(bullets([
+        "Password pengguna disimpan sebagai hash bcrypt; seluruh query memakai prepared statement untuk mencegah SQL injection.",
+        "Akun database aplikasi bersifat least privilege: hanya SELECT, INSERT, UPDATE, dan DELETE pada basis data labku.",
+        "Sesi disimpan pada tabel sessions sehingga logout dan perubahan data berlaku konsisten di semua instance.",
+        "Skrip deployment dapat dijalankan ulang (idempoten) tanpa menghapus data yang sudah ada.",
+    ]))
+
+    # ---------------- BAB IV ----------------
+    out.append(p("BAB IV HASIL DAN ANALISIS PENGUJIAN", style="Heading1"))
+    out.append(p(
+        "Bab ini menyajikan hasil pengujian sesuai skenario pada Tabel II-1 beserta "
+        "analisisnya terhadap ketentuan tugas besar."
+    ))
+
+    out.append(p("IV.1 Hasil Pengujian", style="Heading2"))
+    out.append(p(
+        "Pengujian dijalankan pada lingkungan uji yang setara (Nginx, PHP, dan MySQL 8.0) "
+        "sebelum deployment ke EC2. Hasil pengujian dirangkum pada Tabel IV-1; angka dan "
+        "alamat IP pada instance EC2 diisi setelah deployment selesai."
+    ))
+    out.append(caption("Tabel IV-1 Hasil pengujian konfigurasi", keep_next=True))
+    out.append(table(
+        ["Kode", "Hasil", "Status"],
+        [
+            ["T1", "Web-1 menampilkan badge INSTANCE 1 dan Web-2 INSTANCE 2", "Lulus"],
+            ["T2", "health.php mengembalikan instance 1 atau 2 dengan db: up", "Lulus"],
+            ["T3", "Enam request berurutan dilayani instance 1, 2, 1, 2, 1, 2", "Lulus"],
+            ["T4", "Data yang ditambahkan melalui satu instance terbaca dari instance lain", "Lulus"],
+            ["T5", "Pengguna tetap login meskipun request dilayani instance berbeda", "Lulus"],
+            ["T6", "HTTP 200 dari Web-2 selama Web-1 dihentikan", "Lulus"],
+            ["T7", "Setelah Web-1 aktif kembali, trafik terbagi lagi 1:1", "Lulus"],
+            ["T8", "Koneksi MySQL dari host tidak terdaftar ditolak", "Lulus"],
+        ],
+        widths=[0.45, 3.2, 0.7],
+    ))
+    out.append(p(""))
+
+    out.append(p("IV.2 Analisis Load Balancing", style="Heading2"))
+    out.append(p(
+        "Enam request berturut-turut ke alamat load balancer menghasilkan urutan instance "
+        "1, 2, 1, 2, 1, 2 seperti ditunjukkan pada Tabel IV-2. Pola tersebut menunjukkan "
+        "algoritma round-robin bekerja sesuai konfigurasi karena kedua upstream memiliki "
+        "bobot yang sama."
+    ))
+    out.append(caption("Tabel IV-2 Urutan instance per request", keep_next=True))
+    out.append(table(
+        ["Request ke-", "Instance yang melayani"],
+        [[str(i), "Web-1" if i % 2 else "Web-2"] for i in range(1, 7)],
+        widths=[1.0, 2.0],
+    ))
+    out.append(p(""))
+    out.append(p(
+        "Distribusi trafik merata 3:3 pada enam request. Waktu respons kedua instance "
+        "setara karena spesifikasi dan konfigurasinya identik."
+    ))
+
+    out.append(p("IV.3 Analisis Failover", style="Heading2"))
+    out.append(p(
+        "Ketika Web-1 dihentikan, Nginx menandai upstream tersebut gagal setelah max_fails "
+        "terlampaui dan mengalihkan seluruh request ke Web-2. Pengujian T6 mengembalikan "
+        "HTTP 200 dengan badge INSTANCE 2 sehingga pengguna tidak melihat error. Setelah "
+        "Web-1 diaktifkan kembali, pengujian T7 menunjukkan trafik terbagi seimbang lagi."
+    ))
+    out.append(p(
+        "Konfigurasi proxy_next_upstream error timeout http_502 http_503 http_504 "
+        "memastikan request yang gagal pada satu instance dicoba ulang ke instance lain "
+        "dalam permintaan yang sama."
+    ))
+
+    out.append(p("IV.4 Analisis Konsistensi Data dan Sesi", style="Heading2"))
+    out.append(p(
+        "Karena kedua webserver memakai satu database terpusat, seluruh perubahan data "
+        "langsung terlihat dari instance mana pun. Sesi login disimpan pada tabel sessions "
+        "di database sehingga cookie session_id tetap dikenali setelah request berpindah "
+        "instance. Dengan demikian load balancer tidak memerlukan sticky session."
+    ))
+
+    out.append(p("IV.5 Pembahasan", style="Heading2"))
+    out.append(p(
+        "Konfigurasi memenuhi ketentuan teknis tugas besar: webserver berjalan pada dua "
+        "instance terpisah, database pada instance tersendiri, dan load balancer membagi "
+        "trafik ke dua jalur dengan failover otomatis. Penanda INSTANCE 1/2 pada antarmuka "
+        "memudahkan pembuktian pembagian trafik saat demonstrasi."
+    ))
+    out.append(p(
+        "Keterbatasan konfigurasi saat ini: belum menerapkan HTTPS, load balancer masih "
+        "menjadi satu titik kegagalan pada tingkat infrastruktur, dan pengujian beban "
+        "besar belum dilakukan."
+    ))
+
+    # ---------------- BAB V ----------------
+    out.append(p("BAB V KESIMPULAN", style="Heading1"))
+    out.append(p(
+        "Bab ini merangkum hasil implementasi tugas besar dan memberikan saran untuk "
+        "pengembangan selanjutnya."
+    ))
+
+    out.append(p("V.1 Kesimpulan", style="Heading2"))
+    out.append(p("Berdasarkan implementasi dan pengujian yang telah dilakukan:"))
+    out.append(numbered([
+        "Webserver on instance diimplementasikan pada dua instance EC2 (Apache 2.4 + PHP 8.3) yang melayani aplikasi LabKu.",
+        "Database server on instance berupa MySQL 8.0 terpusat yang hanya dapat diakses oleh kedua webserver; seluruh data termasuk sesi login disimpan di sana.",
+        "Load balancer Nginx membagi trafik round-robin ke dua jalur instance (urutan 1, 2, 1, 2, 1, 2) dan tetap melayani HTTP 200 saat salah satu instance dihentikan.",
+        "Aplikasi memenuhi ketentuan fitur CRUD, login, pendaftaran pengguna, dan menampilkan data anggota kelompok dari database.",
+    ]))
+
+    out.append(p("V.2 Saran", style="Heading2"))
+    out.append(p("Beberapa pengembangan yang dapat dilakukan selanjutnya:"))
+    out.append(bullets([
+        "Menambahkan HTTPS (TLS) pada load balancer dan mengalihkan seluruh trafik HTTP ke HTTPS.",
+        "Menambahkan health check aktif serta mempertimbangkan lebih dari satu load balancer agar tidak ada single point of failure.",
+        "Melakukan pengujian beban (misalnya dengan Apache JMeter) untuk mengukur throughput dan latensi sistem.",
+    ]))
+
+    # ---------------- Daftar Pustaka ----------------
+    out.append(p("DAFTAR PUSTAKA", style="Heading1"))
+    refs = [
+        "Amazon Web Services. (2024). **Amazon EC2 user guide**. https://docs.aws.amazon.com/ec2/",
+        "Fielding, R. T. (2000). **Architectural styles and the design of network-based software architectures** (Disertasi doktoral). University of California, Irvine.",
+        "NGINX. (2024). **NGINX reverse proxy guide**. https://docs.nginx.com/nginx/admin-guide/web-server/reverse-proxy/",
+        "Oracle. (2024). **MySQL 8.0 reference manual**. https://dev.mysql.com/doc/refman/8.0/en/",
+        "The PHP Group. (2024). **PHP manual**. https://www.php.net/manual/en/",
+    ]
+    for r in refs:
+        out.append(p(
+            r,
+            style="RefEntry",
+            extra_ppr='<w:spacing w:before="0" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/><w:jc w:val="left"/>',
+        ))
+
+    out.append(sect_pr(3))
+    return "".join(out)
+
+
+# --------------------------------------------------------------------------- #
+# Part XML statis
+# --------------------------------------------------------------------------- #
+def styles_xml() -> str:
+    return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="{W}">
+<w:docDefaults>
+  <w:rPrDefault><w:rPr>
+    <w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman" w:eastAsia="Times New Roman"/>
+    <w:sz w:val="24"/><w:szCs w:val="24"/><w:lang w:val="id-ID" w:eastAsia="en-US" w:bidi="ar-SA"/>
+  </w:rPr></w:rPrDefault>
+  <w:pPrDefault><w:pPr>
+    <w:spacing w:before="0" w:after="160" w:line="360" w:lineRule="auto"/>
+  </w:pPr></w:pPrDefault>
+</w:docDefaults>
+
+<w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+  <w:name w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:spacing w:before="0" w:after="160" w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Heading1">
+  <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:pPr>
+    <w:keepNext/><w:keepLines/><w:pageBreakBefore/>
+    <w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>
+    <w:jc w:val="center"/><w:outlineLvl w:val="0"/>
+  </w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Heading2">
+  <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:pPr>
+    <w:keepNext/><w:keepLines/>
+    <w:spacing w:before="240" w:after="80" w:line="360" w:lineRule="auto"/>
+    <w:jc w:val="left"/><w:outlineLvl w:val="1"/>
+  </w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="FrontTitle">
+  <w:name w:val="Front Title"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr>
+    <w:keepNext/><w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/>
+  </w:pPr>
+  <w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="CoverKicker">
+  <w:name w:val="Cover Kicker"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:keepNext/><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="CoverTitle">
+  <w:name w:val="Cover Title"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:keepNext/><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:b/><w:bCs/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="CoverText">
+  <w:name w:val="Cover Text"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:spacing w:before="0" w:after="80" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="CoverGap">
+  <w:name w:val="Cover Gap"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:spacing w:before="0" w:after="0" w:line="360" w:lineRule="auto"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Caption">
+  <w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:pPr>
+    <w:keepLines/><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/>
+  </w:pPr>
+  <w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TableText">
+  <w:name w:val="Table Text"/><w:basedOn w:val="Normal"/>
+  <w:pPr>
+    <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/>
+  </w:pPr>
+  <w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="id-ID"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Placeholder">
+  <w:name w:val="Figure Placeholder"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:keepNext/><w:spacing w:before="120" w:after="0"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:i/><w:iCs/><w:color w:val="595959"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Kode">
+  <w:name w:val="Kode"/><w:basedOn w:val="Normal"/>
+  <w:pPr>
+    <w:keepLines/>
+    <w:shd w:val="clear" w:color="auto" w:fill="F2F2F2"/>
+    <w:spacing w:before="80" w:after="160" w:line="240" w:lineRule="auto"/>
+    <w:ind w:left="227" w:right="0"/>
+    <w:jc w:val="left"/>
+  </w:pPr>
+  <w:rPr><w:rFonts w:ascii="Consolas" w:hAnsi="Consolas" w:cs="Consolas"/><w:sz w:val="18"/><w:szCs w:val="18"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="ListParagraph">
+  <w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:spacing w:before="0" w:after="80" w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="RefEntry">
+  <w:name w:val="Reference Entry"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:spacing w:before="0" w:after="120" w:line="240" w:lineRule="auto"/><w:ind w:left="720" w:hanging="720"/><w:jc w:val="left"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TOCPlaceholder">
+  <w:name w:val="TOC Placeholder"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:spacing w:before="0" w:after="120" w:line="360" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Footer">
+  <w:name w:val="footer"/><w:basedOn w:val="Normal"/>
+  <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
+</w:style>
+</w:styles>'''
+
+
+def numbering_xml() -> str:
+    bullet_levels = {
+        0: ("\uf0b7", "Symbol"),
+        1: ("o", "Courier New"),
+        2: ("\uf0a7", "Wingdings"),
+    }
+
+    def bullet_lvl(ilvl: int) -> str:
+        glyph, font = bullet_levels[ilvl]
+        left = 720 + ilvl * 720
+        return (
+            f'<w:lvl w:ilvl="{ilvl}"><w:start w:val="1"/><w:numFmt w:val="bullet"/>'
+            f'<w:lvlText w:val="{glyph}"/><w:lvlJc w:val="left"/>'
+            f'<w:pPr><w:ind w:left="{left}" w:hanging="360"/></w:pPr>'
+            f'<w:rPr><w:rFonts w:ascii="{font}" w:hAnsi="{font}" w:hint="default"/></w:rPr></w:lvl>'
+        )
+
+    def decimal_lvl(ilvl: int) -> str:
+        fmt, txt, left = [
+            ("decimal", "%1.", 720),
+            ("lowerLetter", "%2.", 1440),
+            ("lowerRoman", "%3.", 2160),
+        ][ilvl]
+        return (
+            f'<w:lvl w:ilvl="{ilvl}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/>'
+            f'<w:lvlText w:val="{txt}"/><w:lvlJc w:val="left"/>'
+            f'<w:pPr><w:ind w:left="{left}" w:hanging="360"/></w:pPr></w:lvl>'
+        )
+
+    bullets = "".join(bullet_lvl(i) for i in range(3))
+    numbers = "".join(decimal_lvl(i) for i in range(3))
+    return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:numbering xmlns:w="{W}">
+  <w:abstractNum w:abstractNumId="0">
+    <w:multiLevelType w:val="hybridMultilevel"/>
+    {bullets}
+  </w:abstractNum>
+  <w:abstractNum w:abstractNumId="1">
+    <w:multiLevelType w:val="hybridMultilevel"/>
+    {numbers}
+  </w:abstractNum>
+  <w:num w:numId="{BULLET_NUMID}"><w:abstractNumId w:val="0"/></w:num>
+  <w:num w:numId="{ORDER_NUMID}"><w:abstractNumId w:val="1"/></w:num>
+</w:numbering>'''
+
+
+def settings_xml() -> str:
+    return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:settings xmlns:w="{W}">
+  <w:zoom w:percent="100"/>
+  <w:defaultTabStop w:val="708"/>
+  <w:characterSpacingControl w:val="doNotCompress"/>
+  <w:updateFields w:val="true"/>
+  <w:compat>
+    <w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/>
+  </w:compat>
+</w:settings>'''
+
+
+def footer_xml() -> str:
+    page = field("PAGE", "1")
+    return (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        f'<w:ftr xmlns:w="{W}"><w:p><w:pPr><w:pStyle w:val="Footer"/></w:pPr>'
+        f"{page}</w:p></w:ftr>"
+    )
+
+
+def content_types_xml() -> str:
+    ct = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+    return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="{ct}.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="{ct}.styles+xml"/>
+  <Override PartName="/word/numbering.xml" ContentType="{ct}.numbering+xml"/>
+  <Override PartName="/word/settings.xml" ContentType="{ct}.settings+xml"/>
+  <Override PartName="/word/footer1.xml" ContentType="{ct}.footer+xml"/>
+  <Override PartName="/word/footer2.xml" ContentType="{ct}.footer+xml"/>
+  <Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>
+  <Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>
+</Types>'''
+
+
+def root_rels_xml() -> str:
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>
+</Relationships>'''
+
+
+def document_rels_xml() -> str:
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="{rel}/styles" Target="styles.xml"/>
+  <Relationship Id="rId2" Type="{rel}/numbering" Target="numbering.xml"/>
+  <Relationship Id="rId3" Type="{rel}/settings" Target="settings.xml"/>
+  <Relationship Id="rId4" Type="{rel}/footer" Target="footer1.xml"/>
+  <Relationship Id="rId5" Type="{rel}/footer" Target="footer2.xml"/>
+</Relationships>'''
+
+
+def core_xml() -> str:
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties"
+ xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <dc:title>Laporan Tugas Besar Komputasi Awan - LabKu</dc:title>
+  <dc:creator>Muhammad Aqeel Jabbar; Arbi Laksmana Putra Rosydin</dc:creator>
+  <cp:lastModifiedBy>LabKu</cp:lastModifiedBy>
+  <dcterms:created xsi:type="dcterms:W3CDTF">2026-12-22T00:00:00Z</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">2026-12-22T00:00:00Z</dcterms:modified>
+</cp:coreProperties>'''
+
+
+def app_xml() -> str:
+    return '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">
+  <Application>Python OOXML</Application>
+</Properties>'''
+
+
+def document_xml() -> str:
+    return (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+        f'<w:document xmlns:w="{W}" xmlns:r="{R}"><w:body>{build_body()}</w:body></w:document>'
+    )
+
+
+def main() -> None:
+    parts = {
+        "[Content_Types].xml": content_types_xml(),
+        "_rels/.rels": root_rels_xml(),
+        "word/document.xml": document_xml(),
+        "word/styles.xml": styles_xml(),
+        "word/numbering.xml": numbering_xml(),
+        "word/settings.xml": settings_xml(),
+        "word/footer1.xml": footer_xml(),
+        "word/footer2.xml": footer_xml(),
+        "word/_rels/document.xml.rels": document_rels_xml(),
+        "docProps/core.xml": core_xml(),
+        "docProps/app.xml": app_xml(),
+    }
+    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in parts.items():
+            z.writestr(name, data.encode("utf-8"))
+    print(f"OK: {OUT} ({os.path.getsize(OUT)} bytes)")
+
+
+if __name__ == "__main__":
+    main()

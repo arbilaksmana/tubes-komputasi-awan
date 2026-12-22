@@ -27,6 +27,7 @@ TEXT_W = PG_W - MAR_L - MAR_R  # 7937 twip
 
 BULLET_NUMID = 1
 ORDER_NUMID = 2
+HEADING_NUMID = 3
 
 
 # --------------------------------------------------------------------------- #
@@ -80,12 +81,33 @@ def numbered(items: list[str], ilvl: int = 0) -> str:
     )
 
 
-def caption(text: str, keep_next: bool = False) -> str:
-    return p(text, style="Caption", keep_next=keep_next)
+def caption(text: str, keep_next: bool = False, label: str = "Gambar") -> str:
+    """Caption dengan nomor otomatis: <label> <romawi-bab>-<SEQ> <judul>.
+
+    Nomor bab diambil dari STYLEREF (Heading1 bernomor 'Bab I'), urutan dari
+    SEQ yang di-reset per bab (\\s 1). Daftar Gambar/Tabel otomatis ikut.
+    """
+    num = (
+        f'<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        f'<w:r><w:instrText xml:space="preserve"> STYLEREF 1 \\s </w:instrText></w:r>'
+        f'<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        f'<w:r><w:t>I</w:t></w:r>'
+        f'<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+        f'<w:r><w:t xml:space="preserve">-</w:t></w:r>'
+        f'<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+        f'<w:r><w:instrText xml:space="preserve"> SEQ {label} \\* ARABIC \\s 1 </w:instrText></w:r>'
+        f'<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
+        f'<w:r><w:t>1</w:t></w:r>'
+        f'<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+    )
+    ppr = f'<w:pPr><w:pStyle w:val="Caption"/>' + ("<w:keepNext/>" if keep_next else "") + "</w:pPr>"
+    head = f'<w:r><w:t xml:space="preserve">{label} </w:t></w:r>'
+    tail = f'<w:r><w:t xml:space="preserve"> {t(text)}</w:t></w:r>'
+    return f"<w:p>{ppr}{head}{num}{tail}</w:p>"
 
 
-def figure(label: str, cap: str, height_cm: float = 5.0) -> str:
-    """Kotak placeholder gambar (border putus-putus) + caption di bawahnya."""
+def _placeholder_box(label: str, height_cm: float, keep_next: bool = True,
+                     before: str = "120") -> str:
     twips = int(height_cm * 567)
     border = (
         '<w:pBdr>'
@@ -94,12 +116,16 @@ def figure(label: str, cap: str, height_cm: float = 5.0) -> str:
         '<w:bottom w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
         '<w:right w:val="dashed" w:sz="6" w:space="4" w:color="808080"/>'
         '</w:pBdr>'
-        f'<w:shd w:val="clear" w:color="auto" w:fill="F5F5F7"/>'
-        f'<w:spacing w:before="120" w:after="0" w:line="{twips}" w:lineRule="exact"/>'
+        '<w:shd w:val="clear" w:color="auto" w:fill="F5F5F7"/>'
+        f'<w:spacing w:before="{before}" w:after="0" w:line="{twips}" w:lineRule="exact"/>'
         '<w:jc w:val="center"/>'
     )
-    box = p(label, style="Placeholder", keep_next=True, extra_ppr=border)
-    return box + caption(cap)
+    return p(label, style="Placeholder", keep_next=keep_next, extra_ppr=border)
+
+
+def figure(label: str, cap: str, height_cm: float = 5.0) -> str:
+    """Kotak placeholder gambar (border putus-putus) + caption di bawahnya."""
+    return _placeholder_box(label, height_cm) + caption(cap)
 
 
 def code(lines_: list[str]) -> str:
@@ -208,6 +234,8 @@ def build_body() -> str:
     out: list[str] = []
 
     # ---------------- Cover ----------------
+    out.append(_placeholder_box("[Logo Universitas Telkom]", 2.6, before="0"))
+    out.append(p("", style="CoverGap"))
     out.append(p("LAPORAN TUGAS BESAR", style="CoverKicker"))
     out.append(p("MATA KULIAH KOMPUTASI AWAN", style="CoverKicker"))
     out.append(p("", style="CoverGap"))
@@ -218,8 +246,10 @@ def build_body() -> str:
     ))
     out.append(p("", style="CoverGap"))
     out.append(p("Oleh:", style="CoverText"))
-    out.append(p("**Muhammad Aqeel Jabbar** (102022580052)", style="CoverText"))
-    out.append(p("**Arbi Laksmana Putra Rosydin** (102022580029)", style="CoverText"))
+    out.append(p("**MUHAMMAD AQEEL JABBAR**", style="CoverText"))
+    out.append(p("102022580052", style="CoverText"))
+    out.append(p("**ARBI LAKSMANA PUTRA ROSYDIN**", style="CoverText"))
+    out.append(p("102022580029", style="CoverText"))
     out.append(p("", style="CoverGap"))
     out.append(p("Dosen Pengampu: [Nama Dosen Pengampu]", style="CoverText"))
     out.append(p("", style="CoverGap"))
@@ -246,14 +276,14 @@ def build_body() -> str:
     out.append(section_break(2))
 
     # ---------------- BAB I ----------------
-    out.append(p("BAB I PENDAHULUAN DAN PERSIAPAN", style="Heading1"))
+    out.append(p("PENDAHULUAN DAN PERSIAPAN", style="Heading1"))
     out.append(p(
         "Bab ini menjelaskan latar belakang, tujuan, ruang lingkup, arsitektur, dan "
         "kebutuhan persiapan implementasi tiga materi wajib Komputasi Awan, yaitu "
         "webserver on instance, database server on instance, dan load balancer."
     ))
 
-    out.append(p("I.1 Latar Belakang", style="Heading2"))
+    out.append(p("Latar Belakang", style="Heading2"))
     out.append(p(
         "Tugas Besar Komputasi Awan menuntut implementasi tiga materi utama pada "
         "instance cloud provider: webserver on instance, database server on instance, "
@@ -269,7 +299,7 @@ def build_body() -> str:
         "dibuktikan secara langsung."
     ))
 
-    out.append(p("I.2 Tujuan", style="Heading2"))
+    out.append(p("Tujuan", style="Heading2"))
     out.append(p("Tujuan tugas besar ini adalah sebagai berikut:"))
     out.append(numbered([
         "Mengimplementasikan webserver pada dua instance terpisah yang mengakses satu database server.",
@@ -278,17 +308,17 @@ def build_body() -> str:
         "Menguji dan menganalisis konfigurasi melalui skenario pengujian yang terukur.",
     ]))
 
-    out.append(p("I.3 Ruang Lingkup", style="Heading2"))
+    out.append(p("Ruang Lingkup", style="Heading2"))
     out.append(p("Ruang lingkup implementasi dibatasi pada ketentuan berikut:"))
     out.append(bullets([
         "Cloud provider Amazon EC2 (Ubuntu 24.04 LTS); seluruh instance berada pada satu VPC dan subnet.",
         "Webserver Apache 2.4 dengan PHP 8.3 yang menjalankan aplikasi LabKu.",
         "Database MySQL 8.0 pada satu instance terpusat (integrated database).",
-        "Load balancer Nginx 1.27 sebagai reverse proxy dengan dua upstream webserver.",
+        "Load balancer Nginx sebagai reverse proxy dengan dua upstream webserver.",
         "Pengujian difokuskan pada pembagian trafik, failover, konsistensi data, dan keamanan akses jaringan; pengujian beban besar dan HTTPS produksi tidak termasuk.",
     ]))
 
-    out.append(p("I.4 Arsitektur Sistem", style="Heading2"))
+    out.append(p("Arsitektur Sistem", style="Heading2"))
     out.append(p(
         "Arsitektur sistem terdiri atas tiga lapisan yang berjalan pada instance terpisah. "
         "Pengguna mengakses alamat publik load balancer; load balancer meneruskan request "
@@ -298,7 +328,7 @@ def build_body() -> str:
     ))
     out.append(figure(
         "[Tempatkan gambar: diagram arsitektur LB -> Web-1/Web-2 -> DB pada VPC]",
-        "Gambar I-1 Arsitektur sistem pada Amazon EC2",
+        "Arsitektur sistem pada Amazon EC2",
         height_cm=5.5,
     ))
     out.append(p(
@@ -307,20 +337,20 @@ def build_body() -> str:
         "pengguna tetap masuk meskipun request berikutnya dilayani instance yang berbeda."
     ))
 
-    out.append(p("I.5 Persiapan", style="Heading2"))
+    out.append(p("Persiapan", style="Heading2"))
     out.append(p(
         "Persiapan dimulai dengan menyiapkan akun cloud, key pair SSH, dan security group, "
         "kemudian membuat empat instance EC2 (satu load balancer, dua webserver, satu "
         "database server). Kebutuhan minimum setiap komponen dirangkum pada Tabel I-1."
     ))
-    out.append(caption("Tabel I-1 Kebutuhan persiapan implementasi", keep_next=True))
+    out.append(caption("Kebutuhan persiapan implementasi", keep_next=True, label="Tabel"))
     out.append(table(
         ["Komponen", "Jumlah", "Spesifikasi / Peran"],
         [
             ["Instance EC2", "4", "t3.micro, Ubuntu 24.04 LTS: lb, web1, web2, db"],
             ["Webserver", "2", "Apache 2.4 + PHP 8.3 (mod_php), aplikasi LabKu"],
             ["Database server", "1", "MySQL 8.0, basis data labku"],
-            ["Load balancer", "1", "Nginx 1.27, reverse proxy round-robin"],
+            ["Load balancer", "1", "Nginx (paket Ubuntu 24.04), reverse proxy round-robin"],
             ["Jaringan", "1", "VPC + subnet, security group per peran instance"],
             ["Repositori kode", "1", "GitHub arbilaksmana/tubes-komputasi-awan"],
         ],
@@ -335,13 +365,13 @@ def build_body() -> str:
     ))
 
     # ---------------- BAB II ----------------
-    out.append(p("BAB II ALUR RENCANA PROSES DAN PENGUJIAN", style="Heading1"))
+    out.append(p("ALUR RENCANA PROSES DAN PENGUJIAN", style="Heading1"))
     out.append(p(
         "Bab ini menguraikan urutan pengerjaan dari penyiapan instance hingga pengujian, "
         "beserta skenario pengujian yang menjadi dasar penilaian pada Bab IV."
     ))
 
-    out.append(p("II.1 Alur Rencana Proses", style="Heading2"))
+    out.append(p("Alur Rencana Proses", style="Heading2"))
     out.append(p("Tahapan pengerjaan tugas besar dilakukan dengan urutan sebagai berikut:"))
     out.append(numbered([
         "Menyiapkan VPC, security group, dan empat instance EC2 (lb, web1, web2, db).",
@@ -354,12 +384,12 @@ def build_body() -> str:
         "Mencatat hasil pengujian dan menganalisisnya pada Bab IV.",
     ]))
 
-    out.append(p("II.2 Rencana Pengujian", style="Heading2"))
+    out.append(p("Rencana Pengujian", style="Heading2"))
     out.append(p(
         "Pengujian disusun untuk membuktikan ketiga materi wajib berjalan sesuai ketentuan. "
         "Skenario dan kriteria lulus setiap pengujian ditunjukkan pada Tabel II-1."
     ))
-    out.append(caption("Tabel II-1 Rencana pengujian konfigurasi", keep_next=True))
+    out.append(caption("Rencana pengujian konfigurasi", keep_next=True, label="Tabel"))
     out.append(table(
         ["Kode", "Skenario", "Kriteria Lulus"],
         [
@@ -385,27 +415,27 @@ def build_body() -> str:
     out.append(p(""))
 
     # ---------------- BAB III ----------------
-    out.append(p("BAB III KONFIGURASI DARI AWAL HINGGA SELESAI", style="Heading1"))
+    out.append(p("KONFIGURASI DARI AWAL HINGGA SELESAI", style="Heading1"))
     out.append(p(
         "Bab ini mendokumentasikan konfigurasi setiap instance sesuai urutan pengerjaan. "
         "Seluruh perintah dijalankan pada Ubuntu 24.04 LTS dan menggunakan alamat IP privat "
         "VPC sebagai contoh."
     ))
 
-    out.append(p("III.1 Penyiapan Instance dan Jaringan", style="Heading2"))
+    out.append(p("Penyiapan Instance dan Jaringan", style="Heading2"))
     out.append(p(
         "Empat instance EC2 dibuat pada subnet yang sama agar dapat saling berkomunikasi "
         "melalui alamat IP privat. Setiap peran memiliki security group tersendiri sehingga "
         "hanya port yang diperlukan yang terbuka."
     ))
-    out.append(caption("Tabel III-1 Alokasi instance dan port", keep_next=True))
+    out.append(caption("Alokasi instance dan port", keep_next=True, label="Tabel"))
     out.append(table(
         ["Instance", "Peran", "Port yang dibuka"],
         [
-            ["labku-lb", "Load balancer", "22 (SSH), 80 (HTTP dari publik)"],
-            ["labku-web1", "Webserver 1", "22, 80 (hanya dari security group lb)"],
-            ["labku-web2", "Webserver 2", "22, 80 (hanya dari security group lb)"],
-            ["labku-db", "Database server", "22, 3306 (hanya dari security group web1 dan web2)"],
+            ["labku-lb", "Load balancer", "80 dari publik; 22 dari IP penguji"],
+            ["labku-web1", "Webserver 1", "80 dari sg-lb; 22 dari IP penguji"],
+            ["labku-web2", "Webserver 2", "80 dari sg-lb; 22 dari IP penguji"],
+            ["labku-db", "Database server", "3306 dari sg-web1 dan sg-web2; 22 dari IP penguji"],
         ],
         widths=[0.9, 1.2, 2.6],
     ))
@@ -416,7 +446,7 @@ def build_body() -> str:
         "Seluruh instance menggunakan SSH key pair; autentikasi password SSH dinonaktifkan.",
     ]))
 
-    out.append(p("III.2 Konfigurasi Database Server", style="Heading2"))
+    out.append(p("Konfigurasi Database Server", style="Heading2"))
     out.append(p(
         "Skrip setup-db.sh memasang MySQL, membatasi bind-address ke IP privat, memuat "
         "skema dan data awal, lalu membuat akun aplikasi yang hanya diizinkan dari dua IP "
@@ -436,14 +466,14 @@ def build_body() -> str:
         "Tabel sessions menyimpan sesi login agar dapat dibaca oleh kedua webserver."
     ))
     out.append(code([
-        "CREATE TABLE sessions (",
-        "  id         VARCHAR(128) PRIMARY KEY,",
-        "  data       TEXT NOT NULL,",
-        "  updated_at INT UNSIGNED NOT NULL",
-        ");",
+        "CREATE TABLE IF NOT EXISTS sessions (",
+        "  id         VARCHAR(128) NOT NULL PRIMARY KEY,",
+        "  data       MEDIUMTEXT NOT NULL,",
+        "  updated_at DATETIME NOT NULL",
+        ") ENGINE=InnoDB;",
     ]))
 
-    out.append(p("III.3 Konfigurasi Webserver", style="Heading2"))
+    out.append(p("Konfigurasi Webserver", style="Heading2"))
     out.append(p(
         "Kedua instance webserver menjalankan konfigurasi yang sama; perbedaannya hanya "
         "pada nilai INSTANCE_ID. Skrip setup-web.sh memasang Apache dan PHP, menyalin "
@@ -471,7 +501,7 @@ def build_body() -> str:
         "</VirtualHost>",
     ]))
 
-    out.append(p("III.4 Konfigurasi Load Balancer", style="Heading2"))
+    out.append(p("Konfigurasi Load Balancer", style="Heading2"))
     out.append(p(
         "Load balancer menggunakan Nginx dengan upstream berisi dua alamat IP privat "
         "webserver. Skrip setup-lb.sh memasang Nginx, menulis konfigurasi berikut, lalu "
@@ -503,7 +533,7 @@ def build_body() -> str:
         "tidak tersedia sementara sehingga request berikutnya dialihkan ke instance lain."
     ))
 
-    out.append(p("III.5 Konfigurasi Aplikasi", style="Heading2"))
+    out.append(p("Konfigurasi Aplikasi", style="Heading2"))
     out.append(p(
         "Aplikasi LabKu ditulis dengan PHP native dan PDO tanpa framework. Konfigurasi "
         "dibaca dari environment yang disetel pada virtual host, sedangkan seluruh query "
@@ -516,7 +546,7 @@ def build_body() -> str:
         "Penanda instance: badge INSTANCE 1/2 pada header dan keterangan Web-N pada footer.",
     ]))
 
-    out.append(p("III.6 Keamanan dan Operasional", style="Heading2"))
+    out.append(p("Keamanan dan Operasional", style="Heading2"))
     out.append(p(
         "Konfigurasi keamanan diterapkan pada lapisan jaringan, database, dan aplikasi "
         "agar setiap komponen hanya dapat diakses sesuai perannya."
@@ -529,19 +559,21 @@ def build_body() -> str:
     ]))
 
     # ---------------- BAB IV ----------------
-    out.append(p("BAB IV HASIL DAN ANALISIS PENGUJIAN", style="Heading1"))
+    out.append(p("HASIL DAN ANALISIS PENGUJIAN", style="Heading1"))
     out.append(p(
         "Bab ini menyajikan hasil pengujian sesuai skenario pada Tabel II-1 beserta "
         "analisisnya terhadap ketentuan tugas besar."
     ))
 
-    out.append(p("IV.1 Hasil Pengujian", style="Heading2"))
+    out.append(p("Hasil Pengujian", style="Heading2"))
     out.append(p(
-        "Pengujian dijalankan pada lingkungan uji yang setara (Nginx, PHP, dan MySQL 8.0) "
-        "sebelum deployment ke EC2. Hasil pengujian dirangkum pada Tabel IV-1; angka dan "
-        "alamat IP pada instance EC2 diisi setelah deployment selesai."
+        "Pengujian dijalankan pada lingkungan uji lokal yang setara (Nginx 1.27 pada Docker, "
+        "PHP 8.3, MySQL 8.0) sebelum deployment ke EC2. Hasil dirangkum pada Tabel IV-1. "
+        "Pembatasan host database (T8) hanya diterapkan oleh setup-db.sh pada EC2, sehingga "
+        "belum diuji di lingkungan lokal; angka dan alamat IP instance EC2 diisi setelah "
+        "deployment selesai."
     ))
-    out.append(caption("Tabel IV-1 Hasil pengujian konfigurasi", keep_next=True))
+    out.append(caption("Hasil pengujian konfigurasi", keep_next=True, label="Tabel"))
     out.append(table(
         ["Kode", "Hasil", "Status"],
         [
@@ -552,20 +584,20 @@ def build_body() -> str:
             ["T5", "Pengguna tetap login meskipun request dilayani instance berbeda", "Lulus"],
             ["T6", "HTTP 200 dari Web-2 selama Web-1 dihentikan", "Lulus"],
             ["T7", "Setelah Web-1 aktif kembali, trafik terbagi lagi 1:1", "Lulus"],
-            ["T8", "Koneksi MySQL dari host tidak terdaftar ditolak", "Lulus"],
+            ["T8", "Pembatasan host MySQL diterapkan oleh setup-db.sh di EC2; belum diuji pada lingkungan uji lokal", "Belum diuji"],
         ],
         widths=[0.45, 3.2, 0.7],
     ))
     out.append(p(""))
 
-    out.append(p("IV.2 Analisis Load Balancing", style="Heading2"))
+    out.append(p("Analisis Load Balancing", style="Heading2"))
     out.append(p(
         "Enam request berturut-turut ke alamat load balancer menghasilkan urutan instance "
         "1, 2, 1, 2, 1, 2 seperti ditunjukkan pada Tabel IV-2. Pola tersebut menunjukkan "
         "algoritma round-robin bekerja sesuai konfigurasi karena kedua upstream memiliki "
         "bobot yang sama."
     ))
-    out.append(caption("Tabel IV-2 Urutan instance per request", keep_next=True))
+    out.append(caption("Urutan instance per request", keep_next=True, label="Tabel"))
     out.append(table(
         ["Request ke-", "Instance yang melayani"],
         [[str(i), "Web-1" if i % 2 else "Web-2"] for i in range(1, 7)],
@@ -577,7 +609,7 @@ def build_body() -> str:
         "setara karena spesifikasi dan konfigurasinya identik."
     ))
 
-    out.append(p("IV.3 Analisis Failover", style="Heading2"))
+    out.append(p("Analisis Failover", style="Heading2"))
     out.append(p(
         "Ketika Web-1 dihentikan, Nginx menandai upstream tersebut gagal setelah max_fails "
         "terlampaui dan mengalihkan seluruh request ke Web-2. Pengujian T6 mengembalikan "
@@ -590,7 +622,7 @@ def build_body() -> str:
         "dalam permintaan yang sama."
     ))
 
-    out.append(p("IV.4 Analisis Konsistensi Data dan Sesi", style="Heading2"))
+    out.append(p("Analisis Konsistensi Data dan Sesi", style="Heading2"))
     out.append(p(
         "Karena kedua webserver memakai satu database terpusat, seluruh perubahan data "
         "langsung terlihat dari instance mana pun. Sesi login disimpan pada tabel sessions "
@@ -598,7 +630,7 @@ def build_body() -> str:
         "instance. Dengan demikian load balancer tidak memerlukan sticky session."
     ))
 
-    out.append(p("IV.5 Pembahasan", style="Heading2"))
+    out.append(p("Pembahasan", style="Heading2"))
     out.append(p(
         "Konfigurasi memenuhi ketentuan teknis tugas besar: webserver berjalan pada dua "
         "instance terpisah, database pada instance tersendiri, dan load balancer membagi "
@@ -612,13 +644,13 @@ def build_body() -> str:
     ))
 
     # ---------------- BAB V ----------------
-    out.append(p("BAB V KESIMPULAN", style="Heading1"))
+    out.append(p("KESIMPULAN", style="Heading1"))
     out.append(p(
         "Bab ini merangkum hasil implementasi tugas besar dan memberikan saran untuk "
         "pengembangan selanjutnya."
     ))
 
-    out.append(p("V.1 Kesimpulan", style="Heading2"))
+    out.append(p("Kesimpulan", style="Heading2"))
     out.append(p("Berdasarkan implementasi dan pengujian yang telah dilakukan:"))
     out.append(numbered([
         "Webserver on instance diimplementasikan pada dua instance EC2 (Apache 2.4 + PHP 8.3) yang melayani aplikasi LabKu.",
@@ -627,7 +659,7 @@ def build_body() -> str:
         "Aplikasi memenuhi ketentuan fitur CRUD, login, pendaftaran pengguna, dan menampilkan data anggota kelompok dari database.",
     ]))
 
-    out.append(p("V.2 Saran", style="Heading2"))
+    out.append(p("Saran", style="Heading2"))
     out.append(p("Beberapa pengembangan yang dapat dilakukan selanjutnya:"))
     out.append(bullets([
         "Menambahkan HTTPS (TLS) pada load balancer dan mengalihkan seluruh trafik HTTP ke HTTPS.",
@@ -636,7 +668,7 @@ def build_body() -> str:
     ]))
 
     # ---------------- Daftar Pustaka ----------------
-    out.append(p("DAFTAR PUSTAKA", style="Heading1"))
+    out.append(p("DAFTAR PUSTAKA", style="HeadingNonBab"))
     refs = [
         "Amazon Web Services. (2024). **Amazon EC2 user guide**. https://docs.aws.amazon.com/ec2/",
         "Fielding, R. T. (2000). **Architectural styles and the design of network-based software architectures** (Disertasi doktoral). University of California, Irvine.",
@@ -681,6 +713,7 @@ def styles_xml() -> str:
   <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
   <w:pPr>
     <w:keepNext/><w:keepLines/><w:pageBreakBefore/>
+    <w:numPr><w:ilvl w:val="0"/><w:numId w:val="{HEADING_NUMID}"/></w:numPr>
     <w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>
     <w:jc w:val="center"/><w:outlineLvl w:val="0"/>
   </w:pPr>
@@ -691,10 +724,21 @@ def styles_xml() -> str:
   <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
   <w:pPr>
     <w:keepNext/><w:keepLines/>
+    <w:numPr><w:ilvl w:val="1"/><w:numId w:val="{HEADING_NUMID}"/></w:numPr>
     <w:spacing w:before="240" w:after="80" w:line="360" w:lineRule="auto"/>
     <w:jc w:val="left"/><w:outlineLvl w:val="1"/>
   </w:pPr>
   <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="HeadingNonBab">
+  <w:name w:val="heading non bab"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:pPr>
+    <w:keepNext/><w:keepLines/><w:pageBreakBefore/>
+    <w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>
+    <w:jc w:val="center"/><w:outlineLvl w:val="0"/>
+  </w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="FrontTitle">
@@ -816,6 +860,18 @@ def numbering_xml() -> str:
 
     bullets = "".join(bullet_lvl(i) for i in range(3))
     numbers = "".join(decimal_lvl(i) for i in range(3))
+    # Penomoran bab/subbab mengikuti template: "Bab I", "I.1", "I.1.1".
+    chapter = (
+        '<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="upperRoman"/>'
+        '<w:pStyle w:val="Heading1"/><w:lvlText w:val="Bab %1"/><w:lvlJc w:val="center"/>'
+        '<w:pPr><w:ind w:left="0" w:firstLine="0"/></w:pPr></w:lvl>'
+        '<w:lvl w:ilvl="1"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
+        '<w:pStyle w:val="Heading2"/><w:lvlText w:val="%1.%2"/><w:lvlJc w:val="left"/>'
+        '<w:pPr><w:ind w:left="0" w:firstLine="0"/></w:pPr></w:lvl>'
+        '<w:lvl w:ilvl="2"><w:start w:val="1"/><w:numFmt w:val="decimal"/>'
+        '<w:lvlText w:val="%1.%2.%3"/><w:lvlJc w:val="left"/>'
+        '<w:pPr><w:ind w:left="0" w:firstLine="0"/></w:pPr></w:lvl>'
+    )
     return f'''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:numbering xmlns:w="{W}">
   <w:abstractNum w:abstractNumId="0">
@@ -826,8 +882,13 @@ def numbering_xml() -> str:
     <w:multiLevelType w:val="hybridMultilevel"/>
     {numbers}
   </w:abstractNum>
+  <w:abstractNum w:abstractNumId="2">
+    <w:multiLevelType w:val="multilevel"/>
+    {chapter}
+  </w:abstractNum>
   <w:num w:numId="{BULLET_NUMID}"><w:abstractNumId w:val="0"/></w:num>
   <w:num w:numId="{ORDER_NUMID}"><w:abstractNumId w:val="1"/></w:num>
+  <w:num w:numId="{HEADING_NUMID}"><w:abstractNumId w:val="2"/></w:num>
 </w:numbering>'''
 
 

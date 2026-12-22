@@ -100,7 +100,11 @@ def caption(text: str, keep_next: bool = False, label: str = "Gambar") -> str:
         f'<w:r><w:t>1</w:t></w:r>'
         f'<w:r><w:fldChar w:fldCharType="end"/></w:r>'
     )
-    ppr = f'<w:pPr><w:pStyle w:val="Caption"/>' + ("<w:keepNext/>" if keep_next else "") + "</w:pPr>"
+    ppr = (
+        '<w:pPr><w:pStyle w:val="Caption"/>'
+        + ("<w:keepNext/>" if keep_next else "")
+        + '<w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>'
+    )
     head = f'<w:r><w:t xml:space="preserve">{label} </w:t></w:r>'
     tail = f'<w:r><w:t xml:space="preserve"> {t(text)}</w:t></w:r>'
     return f"<w:p>{ppr}{head}{num}{tail}</w:p>"
@@ -142,11 +146,8 @@ def code(lines_: list[str]) -> str:
     )
 
 
-def _cell(text: str, bold: bool = False, center: bool = False, fill: str | None = None) -> str:
-    tcpr = "<w:tcPr>"
-    if fill:
-        tcpr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
-    tcpr += '<w:vAlign w:val="center"/></w:tcPr>'
+def _cell(text: str, bold: bool = False, center: bool = False, width: int = 0) -> str:
+    tcpr = f'<w:tcPr><w:tcW w:w="{width}" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>'
     jc = '<w:jc w:val="center"/>' if center else ""
     ppr = f'<w:pPr><w:pStyle w:val="TableText"/>{jc}</w:pPr>'
     body = runs(f"**{text}**" if bold else text)
@@ -166,26 +167,16 @@ def table(header: list[str], rows: list[list[str]], widths: list[float] | None =
     def make_row(cells: list[str], head: bool = False) -> str:
         trpr = "<w:trPr><w:cantSplit/>" + ("<w:tblHeader/>" if head else "") + "</w:trPr>"
         tcs = "".join(
-            _cell(c, bold=head, center=head, fill="D9D9D9" if head else None)
-            for c in cells
+            _cell(c, bold=head, center=head, width=cols[i])
+            for i, c in enumerate(cells)
         )
         return f"<w:tr>{trpr}{tcs}</w:tr>"
 
-    borders = (
-        "<w:tblBorders>"
-        + "".join(
-            f'<w:{side} w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
-            for side in ("top", "left", "bottom", "right", "insideH", "insideV")
-        )
-        + "</w:tblBorders>"
-    )
     tblpr = (
-        '<w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:jc w:val="center"/>'
-        + borders
-        + '<w:tblLayout w:type="fixed"/>'
-        + '<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="85" w:type="dxa"/>'
-        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="85" w:type="dxa"/></w:tblCellMar>'
-        + '</w:tblPr>'
+        '<w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="0" w:type="auto"/>'
+        '<w:jc w:val="center"/><w:tblLayout w:type="fixed"/>'
+        '<w:tblLook w:val="04A0" w:firstRow="1" w:lastRow="0" w:firstColumn="1"'
+        ' w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr>'
     )
     body = make_row(header, head=True) + "".join(make_row(r) for r in rows)
     return f"<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{body}</w:tbl>"
@@ -206,7 +197,7 @@ def sect_pr(section: int) -> str:
     page = '<w:pgSz w:w="%d" w:h="%d"/>' % (PG_W, PG_H)
     mar = (
         f'<w:pgMar w:top="{MAR_T}" w:right="{MAR_R}" w:bottom="{MAR_B}" '
-        f'w:left="{MAR_L}" w:header="851" w:footer="992" w:gutter="0"/>'
+        f'w:left="{MAR_L}" w:header="709" w:footer="709" w:gutter="0"/>'
     )
     grid = '<w:docGrid w:linePitch="360"/>'
     if section == 1:  # cover: tanpa nomor halaman
@@ -233,8 +224,8 @@ def section_break(section: int) -> str:
 def build_body() -> str:
     out: list[str] = []
 
-    # ---------------- Cover ----------------
-    out.append(_placeholder_box("[Logo Universitas Telkom]", 2.6, before="0"))
+    # ---------------- Cover (ukuran & urutan mengikuti template) ----------------
+    out.append(_placeholder_box("[Logo Universitas Telkom]", 3.0, before="0"))
     out.append(p("", style="CoverGap"))
     out.append(p("LAPORAN TUGAS BESAR", style="CoverKicker"))
     out.append(p("MATA KULIAH KOMPUTASI AWAN", style="CoverKicker"))
@@ -245,34 +236,35 @@ def build_body() -> str:
         style="CoverTitle",
     ))
     out.append(p("", style="CoverGap"))
-    out.append(p("Oleh:", style="CoverText"))
-    out.append(p("**MUHAMMAD AQEEL JABBAR**", style="CoverText"))
-    out.append(p("102022580052", style="CoverText"))
-    out.append(p("**ARBI LAKSMANA PUTRA ROSYDIN**", style="CoverText"))
-    out.append(p("102022580029", style="CoverText"))
+    out.append(p("Oleh:", style="CoverKicker"))
+    out.append(p("MUHAMMAD AQEEL JABBAR", style="CoverName"))
+    out.append(p("102022580052", style="CoverKicker"))
     out.append(p("", style="CoverGap"))
-    out.append(p("Dosen Pengampu: [Nama Dosen Pengampu]", style="CoverText"))
+    out.append(p("ARBI LAKSMANA PUTRA ROSYDIN", style="CoverName"))
+    out.append(p("102022580029", style="CoverKicker"))
     out.append(p("", style="CoverGap"))
-    out.append(p("PROGRAM STUDI STRATA 1 SISTEM INFORMASI", style="CoverText"))
-    out.append(p("FAKULTAS REKAYASA INDUSTRI", style="CoverText"))
-    out.append(p("UNIVERSITAS TELKOM", style="CoverText"))
-    out.append(p("2026", style="CoverText"))
+    out.append(p("", style="CoverGap"))
+    out.append(p("Dosen Pengampu: [Nama Dosen Pengampu]", style="CoverKicker"))
+    out.append(p("", style="CoverGap"))
+    out.append(p("PROGRAM STUDI STRATA 1 SISTEM INFORMASI", style="CoverKicker"))
+    out.append(p("FAKULTAS REKAYASA INDUSTRI", style="CoverKicker"))
+    out.append(p("UNIVERSITAS TELKOM", style="CoverKicker"))
+    out.append(p("2026", style="CoverKicker"))
     out.append(section_break(1))
 
-    # ---------------- Daftar Isi ----------------
-    out.append(p("DAFTAR ISI", style="FrontTitle"))
-    toc = p(
-        "",
-        style="TOCPlaceholder",
-        extra_ppr="",
-    ).replace(
-        "</w:p>",
-        field('TOC \\o "1-2" \\h \\z \\u',
-              "Daftar isi akan diperbarui otomatis saat field diperbarui "
-              "(klik kanan > Update Field).", dirty=True)
-        + "</w:p>",
-    )
-    out.append(toc)
+    # ---------------- Daftar Isi / Gambar / Tabel ----------------
+    def toc_page(title: str, instr: str, first: bool = False) -> None:
+        out.append(p(title, style="FrontTitle", page_break_before=not first))
+        para = p("", style="TOCPlaceholder").replace(
+            "</w:p>",
+            field(instr, "Daftar diperbarui otomatis (klik kanan > Update Field).", dirty=True)
+            + "</w:p>",
+        )
+        out.append(para)
+
+    toc_page("DAFTAR ISI", 'TOC \\o "1-3" \\h \\z \\u', first=True)
+    toc_page("DAFTAR GAMBAR", 'TOC \\h \\z \\c "Gambar"')
+    toc_page("DAFTAR TABEL", 'TOC \\h \\z \\c "Tabel"')
     out.append(section_break(2))
 
     # ---------------- BAB I ----------------
@@ -363,6 +355,22 @@ def build_body() -> str:
         "argumen sehingga aturan security group dan hak akses database dapat disesuaikan "
         "tanpa mengubah kode aplikasi."
     ))
+    out.append(p(
+        "Pembagian kontribusi setiap anggota kelompok pada pengerjaan tugas besar "
+        "dirangkum pada Tabel I-2."
+    ))
+    out.append(caption("Kontribusi anggota kelompok", keep_next=True, label="Tabel"))
+    out.append(table(
+        ["NIM", "Nama", "Kontribusi"],
+        [
+            ["102022580052", "Muhammad Aqeel Jabbar",
+             "Load balancer, konfigurasi webserver, penyusunan laporan"],
+            ["102022580029", "Arbi Laksmana Putra Rosydin",
+             "Database server, pengembangan website, pengujian"],
+        ],
+        widths=[1.0, 1.6, 2.4],
+    ))
+    out.append(p(""))
 
     # ---------------- BAB II ----------------
     out.append(p("ALUR RENCANA PROSES DAN PENGUJIAN", style="Heading1"))
@@ -710,25 +718,36 @@ def styles_xml() -> str:
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="Heading1">
-  <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:name w:val="heading 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>
   <w:pPr>
     <w:keepNext/><w:keepLines/><w:pageBreakBefore/>
     <w:numPr><w:ilvl w:val="0"/><w:numId w:val="{HEADING_NUMID}"/></w:numPr>
-    <w:spacing w:before="0" w:after="240" w:line="360" w:lineRule="auto"/>
+    <w:spacing w:before="120" w:after="240" w:line="360" w:lineRule="auto"/>
     <w:jc w:val="center"/><w:outlineLvl w:val="0"/>
   </w:pPr>
-  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:caps/><w:kern w:val="32"/><w:sz w:val="28"/><w:szCs w:val="32"/></w:rPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="Heading2">
-  <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:name w:val="heading 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>
   <w:pPr>
     <w:keepNext/><w:keepLines/>
     <w:numPr><w:ilvl w:val="1"/><w:numId w:val="{HEADING_NUMID}"/></w:numPr>
-    <w:spacing w:before="240" w:after="80" w:line="360" w:lineRule="auto"/>
-    <w:jc w:val="left"/><w:outlineLvl w:val="1"/>
+    <w:spacing w:before="240" w:after="120" w:line="320" w:lineRule="atLeast"/>
+    <w:outlineLvl w:val="1"/>
   </w:pPr>
-  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="28"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="Heading3">
+  <w:name w:val="heading 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="9"/><w:qFormat/>
+  <w:pPr>
+    <w:keepNext/><w:keepLines/>
+    <w:numPr><w:ilvl w:val="2"/><w:numId w:val="{HEADING_NUMID}"/></w:numPr>
+    <w:spacing w:before="240" w:after="120" w:line="320" w:lineRule="atLeast"/>
+    <w:outlineLvl w:val="2"/>
+  </w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="26"/></w:rPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="HeadingNonBab">
@@ -763,8 +782,14 @@ def styles_xml() -> str:
 
 <w:style w:type="paragraph" w:styleId="CoverText">
   <w:name w:val="Cover Text"/><w:basedOn w:val="Normal"/><w:qFormat/>
-  <w:pPr><w:spacing w:before="0" w:after="80" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
-  <w:rPr><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>
+  <w:pPr><w:spacing w:before="0" w:after="160" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:b/><w:bCs/><w:sz w:val="28"/><w:szCs w:val="28"/></w:rPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="CoverName">
+  <w:name w:val="Cover Name"/><w:basedOn w:val="Normal"/><w:qFormat/>
+  <w:pPr><w:spacing w:before="0" w:after="160" w:line="360" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>
+  <w:rPr><w:b/><w:bCs/><w:sz w:val="36"/><w:szCs w:val="32"/></w:rPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="CoverGap">
@@ -773,19 +798,66 @@ def styles_xml() -> str:
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="Caption">
-  <w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>
+  <w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="35"/><w:qFormat/>
   <w:pPr>
-    <w:keepLines/><w:spacing w:before="60" w:after="160" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/>
+    <w:keepLines/><w:spacing w:before="60" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/>
   </w:pPr>
-  <w:rPr><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="24"/><w:szCs w:val="20"/></w:rPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="TableText">
   <w:name w:val="Table Text"/><w:basedOn w:val="Normal"/>
   <w:pPr>
-    <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/>
+    <w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>
   </w:pPr>
-  <w:rPr><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="id-ID"/></w:rPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="20"/><w:szCs w:val="20"/><w:lang w:val="id-ID"/></w:rPr>
+</w:style>
+
+<w:style w:type="table" w:styleId="TableGrid">
+  <w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/><w:uiPriority w:val="39"/>
+  <w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+  <w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/><w:sz w:val="20"/><w:szCs w:val="20"/></w:rPr>
+  <w:tblPr>
+    <w:tblBorders>
+      <w:top w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:left w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:bottom w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:right w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:insideH w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+      <w:insideV w:val="single" w:sz="4" w:space="0" w:color="auto"/>
+    </w:tblBorders>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="table" w:default="1" w:styleId="TableNormal">
+  <w:name w:val="Normal Table"/><w:uiPriority w:val="99"/><w:semiHidden/><w:unhideWhenUsed/>
+  <w:tblPr>
+    <w:tblInd w:w="0" w:type="dxa"/>
+    <w:tblCellMar>
+      <w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>
+      <w:bottom w:w="0" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>
+    </w:tblCellMar>
+  </w:tblPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TOC1">
+  <w:name w:val="toc 1"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>
+  <w:pPr><w:spacing w:after="100" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TOC2">
+  <w:name w:val="toc 2"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>
+  <w:pPr><w:spacing w:after="100" w:line="240" w:lineRule="auto"/><w:ind w:left="220"/><w:jc w:val="left"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TOC3">
+  <w:name w:val="toc 3"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="39"/><w:unhideWhenUsed/>
+  <w:pPr><w:spacing w:after="100" w:line="240" w:lineRule="auto"/><w:ind w:left="440"/><w:jc w:val="left"/></w:pPr>
+</w:style>
+
+<w:style w:type="paragraph" w:styleId="TableofFigures">
+  <w:name w:val="table of figures"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:uiPriority w:val="99"/><w:unhideWhenUsed/>
+  <w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="left"/></w:pPr>
 </w:style>
 
 <w:style w:type="paragraph" w:styleId="Placeholder">

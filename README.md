@@ -23,7 +23,7 @@ Internet ──► [LB Nginx :80] ──► [Web-1 Apache/PHP badge "1"] ──�
 | `tests/smoke.sh` | Uji end-to-end: round-robin, login, CRUD, session lintas instance, failover |
 | `docs/laporan-kerangka.md` | Kerangka laporan PDF sesuai 7 bagian wajib |
 | `docs/Laporan_Tugas_Besar_LabKu.docx` | Template laporan Word (native .docx), format akademik, sudah terisi draf dari proyek |
-| `docs/generate_laporan_docx.py` | Generator laporan DOCX (OOXML native: numbering, caption, TOC/footer field); jalankan `python docs/generate_laporan_docx.py` setelah mengubah isi |
+| `docs/generate_laporan_docx.py` | Generator laporan DOCX: memakai file template sebagai basis (styles, numbering, cover+logo, caption STYLEREF+SEQ, TOC); jalankan `python docs/generate_laporan_docx.py` setelah mengubah isi |
 
 ## Rehearsal lokal (tanpa AWS)
 

@@ -22,6 +22,8 @@ Internet ──► [LB Nginx :80] ──► [Web-1 Apache/PHP badge "1"] ──�
 | `docker-compose.yml` | Rehearsal arsitektur identik di laptop (LB + 2 web + DB) |
 | `tests/smoke.sh` | Uji end-to-end: round-robin, login, CRUD, session lintas instance, failover |
 | `docs/laporan-kerangka.md` | Kerangka laporan PDF sesuai 7 bagian wajib |
+| `docs/Laporan_Tugas_Besar_LabKu.docx` | Template laporan Word (native .docx), format akademik, sudah terisi draf dari proyek |
+| `docs/generate_laporan_docx.py` | Generator template DOCX (python-docx); jalankan ulang setelah mengubah struktur |
 
 ## Rehearsal lokal (tanpa AWS)
 

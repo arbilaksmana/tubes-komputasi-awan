@@ -1,11 +1,20 @@
 #!/usr/bin/env python3
-"""Generator laporan Tugas Besar LabKu dengan format = template Metodologi Penelitian.
+"""Generator laporan Tugas Besar LabKu — manipulasi XML OOXML native.
 
-Cara kerja: membuka file template .docx, mengambil 'skeleton' elemen asli
-(cover + logo, Heading1/2/3 bernomor "Bab I"/"I.1", caption STYLEREF+SEQ,
-list bernomor/bullet, tabel TableGrid, daftar pustaka, section break) lalu
-menyusun ulang isi badan dokumen memakai elemen-elemen tersebut. Styles.xml,
-numbering.xml, header/footer, margin, dan theme template tetap utuh.
+Membuka file template .docx (zip), mempertahankan root <w:document> beserta
+seluruh namespace & rels template (logo, header/footer, section, styles,
+numbering), lalu mengganti isi <w:body> dengan konten LabKu memakai elemen
+skeleton asli template:
+
+  cover + logo (w:drawing)      Heading1 bernomor "Bab I"
+  HeadingnonBab (Daftar ...)    Heading2 bernomor "I.1"
+  Caption STYLEREF + SEQ        list bernomor/bullet
+  tabel TableGrid               section break + pgNumType
+  DAFTAR PUSTAKA (numId 0)
+
+Part lain (styles.xml, settings.xml, theme, header/footer, media) disalin
+apa adanya dari template; part yang tidak terpakai (gambar body, glossary,
+webextensions, customXml) dipangkas agar paket rapi.
 
 Jalankan: python docs/generate_laporan_docx.py
 Hasil  : docs/Laporan_Tugas_Besar_LabKu.docx
@@ -13,33 +22,45 @@ Hasil  : docs/Laporan_Tugas_Besar_LabKu.docx
 from __future__ import annotations
 
 import os
+import posixpath
+import zipfile
 from copy import deepcopy
 
-from docx import Document
-from docx.oxml import OxmlElement
-from docx.oxml.ns import qn
+from lxml import etree
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "Template Metodologi Penelitian 2026 v16Oktober2026 (1).docx")
 OUT = os.path.join(HERE, "Laporan_Tugas_Besar_LabKu.docx")
 
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
+CT_NS = "http://schemas.openxmlformats.org/package/2006/content-types"
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 
-# abstractNumId di numbering.xml template
-ABSTRACT_DECIMAL = "19"   # %1. (dipakai template untuk daftar bernomor)
-ABSTRACT_BULLET = "31"    # bullet Simbol (didefinisikan template, tidak dipakai di body)
+ABSTRACT_DECIMAL = "19"   # %1.  (dipakai template untuk daftar bernomor)
+ABSTRACT_BULLET = "31"    # bullet (didefinisikan template)
+
+KEEP_REL_TYPES = {
+    "styles", "numbering", "settings", "webSettings", "fontTable",
+    "theme", "footnotes", "endnotes",
+}
 
 
-def w(tag: str, **attrs) -> OxmlElement:
-    el = OxmlElement("w:" + tag)
+def q(tag: str) -> str:
+    return f"{{{W_NS}}}{tag}"
+
+
+def w(tag: str, **attrs) -> etree._Element:
+    el = etree.Element(q(tag))
     for k, v in attrs.items():
-        el.set(qn("w:" + k), str(v))
+        el.set(q(k), str(v))
     return el
 
 
 def run(text: str = "", bold: bool = False, italic: bool = False,
         font: str | None = None, size: int | None = None,
-        color: str | None = None, no_proof: bool = False) -> OxmlElement:
+        color: str | None = None, no_proof: bool = False) -> etree._Element:
     r = w("r")
     if any((bold, italic, font, size, color, no_proof)):
         rpr = w("rPr")
@@ -67,8 +88,7 @@ def run(text: str = "", bold: bool = False, italic: bool = False,
     return r
 
 
-def rich_runs(text: str) -> list[OxmlElement]:
-    """Teks dengan markup **tebal** -> daftar w:r."""
+def rich_runs(text: str) -> list[etree._Element]:
     out = []
     for i, seg in enumerate(text.split("**")):
         if seg:
@@ -76,14 +96,14 @@ def rich_runs(text: str) -> list[OxmlElement]:
     return out
 
 
-def para(text: str = "") -> OxmlElement:
+def para(text: str = "") -> etree._Element:
     p = w("p")
     for r in rich_runs(text):
         p.append(r)
     return p
 
 
-def page_break() -> OxmlElement:
+def page_break() -> etree._Element:
     p = w("p")
     r = w("r")
     r.append(w("br", type="page"))
@@ -91,8 +111,7 @@ def page_break() -> OxmlElement:
     return p
 
 
-def field_runs(instr: str, cached: str) -> list[OxmlElement]:
-    """Kompleks field: begin, instrText, separate, hasil cache, end."""
+def field_runs(instr: str, cached: str) -> list[etree._Element]:
     out = [w("r")]
     out[-1].append(w("fldChar", fldCharType="begin"))
     r = w("r")
@@ -114,8 +133,9 @@ def field_runs(instr: str, cached: str) -> list[OxmlElement]:
     return out
 
 
-def caption(label: str, title: str, keep_next: bool = False) -> OxmlElement:
-    """Caption persis pola template: 'Tabel ' + STYLEREF 1 \\s + '-' + SEQ ... \\s 1."""
+def caption(label: str, title: str, chapter_roman: str = "I", seq_num: int = 1,
+            keep_next: bool = False) -> etree._Element:
+    """Caption persis pola template: 'Tabel ' + STYLEREF 1 \\s + '-' + SEQ \\s 1."""
     p = w("p")
     ppr = w("pPr")
     ppr.append(w("pStyle", val="Caption"))
@@ -123,18 +143,18 @@ def caption(label: str, title: str, keep_next: bool = False) -> OxmlElement:
         ppr.append(w("keepNext"))
     p.append(ppr)
     p.append(run(label + " "))
-    for r in field_runs("STYLEREF 1 \\s", "I"):
+    for r in field_runs("STYLEREF 1 \\s", chapter_roman):
         p.append(r)
     r = w("r")
     r.append(w("noBreakHyphen"))
     p.append(r)
-    for r in field_runs(f"SEQ {label} \\* ARABIC \\s 1", "1"):
+    for r in field_runs(f"SEQ {label} \\* ARABIC \\s 1", str(seq_num)):
         p.append(r)
     p.append(run(" " + title))
     return p
 
 
-def table(header: list[str], rows: list[list[str]], widths: list[float]) -> OxmlElement:
+def table(header: list[str], rows: list[list[str]], widths: list[float]) -> etree._Element:
     total = 7933  # tblW template (dxa)
     ws = [int(total * x / sum(widths)) for x in widths]
     ws[-1] += total - sum(ws)
@@ -151,7 +171,7 @@ def table(header: list[str], rows: list[list[str]], widths: list[float]) -> Oxml
         grid.append(w("gridCol", w=str(cw)))
     tbl.append(grid)
 
-    def cell(text: str, width: int, head: bool, center: bool) -> OxmlElement:
+    def cell(text: str, width: int, head: bool, center: bool) -> etree._Element:
         tc = w("tc")
         tcpr = w("tcPr")
         tcpr.append(w("tcW", w=str(width), type="dxa"))
@@ -181,7 +201,7 @@ def table(header: list[str], rows: list[list[str]], widths: list[float]) -> Oxml
     return tbl
 
 
-def code_block(lines: list[str]) -> OxmlElement:
+def code_block(lines: list[str]) -> etree._Element:
     p = w("p")
     ppr = w("pPr")
     ppr.append(w("shd", val="clear", color="auto", fill="F2F2F2"))
@@ -197,7 +217,7 @@ def code_block(lines: list[str]) -> OxmlElement:
     return p
 
 
-def placeholder_box(label: str, height_cm: float) -> OxmlElement:
+def placeholder_box(label: str, height_cm: float) -> etree._Element:
     p = w("p")
     ppr = w("pPr")
     ppr.append(w("keepNext"))
@@ -215,30 +235,58 @@ def placeholder_box(label: str, height_cm: float) -> OxmlElement:
 
 
 # --------------------------------------------------------------------------- #
+# XML helpers
+# --------------------------------------------------------------------------- #
+def xml_bytes(el: etree._Element) -> bytes:
+    body = etree.tostring(el, encoding="UTF-8")
+    return b'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n' + body
+
+
+def parse_xml(data: bytes) -> etree._Element:
+    return etree.fromstring(data, parser=etree.XMLParser(remove_blank_text=False))
+
+
+def rels_target(part: str, target: str) -> str:
+    base = posixpath.dirname(part)          # folder part yang memegang rels
+    return posixpath.normpath(posixpath.join(base, target)).replace("\\", "/")
+
+
+# --------------------------------------------------------------------------- #
 # Dokumen
 # --------------------------------------------------------------------------- #
 def build() -> None:
-    doc = Document(TEMPLATE)
-    body = doc.element.body
+    with zipfile.ZipFile(TEMPLATE) as z:
+        parts = {name: z.read(name) for name in z.namelist()}
+
+    doc_root = parse_xml(parts["word/document.xml"])
+    body = doc_root.find(q("body"))
     children = list(body)
 
-    # --- Skeleton asli template -------------------------------------------
-    sk_cover = [deepcopy(children[i]) for i in range(0, 14)]          # 0..13
-    sk_cover_sect = deepcopy(children[14])                            # paragraph ber-sectPr cover
-    sk_fm_title = deepcopy(children[15])                              # HeadingnonBab
-    sk_fm_sect = deepcopy(children[127])                              # paragraph ber-sectPr front matter
-    sk_h1 = deepcopy(children[128])                                   # Heading1 ("Bab I")
-    sk_h2 = deepcopy(children[130])                                   # Heading2 ("I.1")
-    sk_h3 = deepcopy(children[251])                                   # Heading3
-    sk_list = deepcopy(children[164])                                 # list bernomor (numId 3)
-    sk_h1_nobab = deepcopy(children[266])                             # Heading1 + numId 0 (DAFTAR PUSTAKA)
-    sk_final_sect = deepcopy(children[312])                           # sectPr body-level
+    # Skeleton asli template
+    sk_cover = [deepcopy(children[i]) for i in range(0, 14)]
+    sk_cover_sect = deepcopy(children[14])
+    sk_fm_title = deepcopy(children[15])
+    sk_fm_sect = deepcopy(children[127])
+    sk_h1 = deepcopy(children[128])
+    sk_h2 = deepcopy(children[130])
+    sk_h3 = deepcopy(children[251])
+    sk_list = deepcopy(children[164])
+    sk_h1_nobab = deepcopy(children[266])
+    sk_final_sect = deepcopy(children[312])
 
-    # numbering: alokasikan numId baru setelah yang lama
-    numbering = doc.part.numbering_part.element
-    existing = [int(n.get(qn("w:numId"))) for n in numbering.findall(qn("w:num"))]
-    next_num_id = max(existing) + 10
-    cleanup = numbering.find(qn("w:numIdMacAtCleanup"))
+    def assert_sect(el, label):
+        if el.find(".//" + q("sectPr")) is None and el.tag != q("sectPr"):
+            raise SystemExit(f"template skeleton mismatch: {label}")
+
+    assert_sect(sk_cover_sect, "cover sectPr")
+    assert_sect(sk_fm_sect, "front matter sectPr")
+    if sk_final_sect.tag != q("sectPr"):
+        raise SystemExit("template skeleton mismatch: final sectPr")
+
+    numbering_root = parse_xml(parts["word/numbering.xml"])
+    nums = numbering_root.findall(q("num"))
+    next_num_id = max(int(n.get(q("numId"))) for n in nums) + 10
+    cleanup = numbering_root.find(q("numIdMacAtCleanup"))
 
     def new_num(abstract_id: str) -> int:
         nonlocal next_num_id
@@ -252,20 +300,38 @@ def build() -> None:
         if cleanup is not None:
             cleanup.addprevious(num)
         else:
-            numbering.append(num)
+            numbering_root.append(num)
         return nid
 
-    # --- Bersihkan body ---------------------------------------------------
-    for ch in list(body):
+    # Kosongkan body
+    for ch in children:
         body.remove(ch)
-    out: list[OxmlElement] = []
 
-    def clone_text(skel: OxmlElement, text: str) -> OxmlElement:
+    out: list[etree._Element] = []
+    chapter_state = {"roman": "I", "Gambar": 0, "Tabel": 0}
+
+    def set_chapter(roman: str) -> None:
+        chapter_state["roman"] = roman
+        chapter_state["Gambar"] = 0
+        chapter_state["Tabel"] = 0
+
+    def cap(label: str, title: str, keep_next: bool = False) -> etree._Element:
+        """Caption dengan nilai cache SEQ/STYLEREF yang benar per bab.
+
+        Field tetap hidup (di-update Word saat dokumen dibuka); cache yang benar
+        membuat Daftar Gambar/Tabel langsung rapi walau Word meng-update daftar
+        sebelum field SEQ dihitung ulang.
+        """
+        chapter_state[label] = chapter_state.get(label, 0) + 1
+        return caption(label, title, chapter_state["roman"], chapter_state[label],
+                       keep_next=keep_next)
+
+    def clone_text(skel: etree._Element, text: str) -> etree._Element:
         p = deepcopy(skel)
-        ppr = p.find(qn("w:pPr"))
+        ppr = p.find(q("pPr"))
         rpr = None
-        for r in p.iter(qn("w:r")):
-            rr = r.find(qn("w:rPr"))
+        for r in p.iter(q("r")):
+            rr = r.find(q("rPr"))
             if rr is not None:
                 rpr = deepcopy(rr)
                 break
@@ -279,14 +345,12 @@ def build() -> None:
             if rpr is not None:
                 r.append(deepcopy(rpr))
             if i % 2:
-                rp = r.find(qn("w:rPr"))
+                rp = r.find(q("rPr"))
                 if rp is None:
                     rp = w("rPr")
                     r.insert(0, rp)
-                b = w("b")
-                bcs = w("bCs")
-                rp.insert(0, b)
-                rp.insert(1, bcs)
+                rp.insert(0, w("b"))
+                rp.insert(1, w("bCs"))
             t = w("t")
             t.set(XML_SPACE, "preserve")
             t.text = seg
@@ -294,40 +358,34 @@ def build() -> None:
             p.append(r)
         return p
 
-    def heading1(text: str) -> OxmlElement:
+    def heading1(text: str) -> etree._Element:
         return clone_text(sk_h1, text)
 
-    def heading2(text: str) -> OxmlElement:
+    def heading2(text: str) -> etree._Element:
         return clone_text(sk_h2, text)
 
-    def front_title(text: str) -> OxmlElement:
+    def heading3(text: str) -> etree._Element:
+        return clone_text(sk_h3, text)
+
+    def front_title(text: str) -> etree._Element:
         return clone_text(sk_fm_title, text)
 
-    def list_items(items: list[str], abstract_id: str) -> list[OxmlElement]:
+    def list_items(items: list[str], abstract_id: str) -> list[etree._Element]:
         nid = new_num(abstract_id)
-        ppr_skel = sk_list.find(qn("w:pPr"))
-        out_paras = []
+        ppr_skel = sk_list.find(q("pPr"))
+        paras = []
         for item in items:
             p = w("p")
             ppr = deepcopy(ppr_skel)
-            numpr = ppr.find(qn("w:numPr"))
-            numpr.find(qn("w:numId")).set(qn("w:val"), str(nid))
+            numpr = ppr.find(q("numPr"))
+            numpr.find(q("numId")).set(q("val"), str(nid))
             p.append(ppr)
             for r in rich_runs(item):
                 p.append(r)
-            out_paras.append(p)
-        return out_paras
+            paras.append(p)
+        return paras
 
     # ---------------- Cover -------------------------------------------------
-    cover_texts = {
-        4: "Oleh:",
-        5: "MUHAMMAD AQEEL JABBAR",
-        6: "102022580052",
-        10: "PROGRAM STUDI STRATA 1 SISTEM INFORMASI",
-        11: "FAKULTAS REKAYASA INDUSTRI",
-        12: "UNIVERSITAS TELKOM",
-        13: "2026",
-    }
     out.append(clone_text(sk_cover[0], "LAPORAN TUGAS BESAR"))
     out.append(deepcopy(sk_cover[1]))
     out.append(clone_text(
@@ -342,16 +400,15 @@ def build() -> None:
     out.append(clone_text(sk_cover[5], "ARBI LAKSMANA PUTRA ROSYDIN"))
     out.append(clone_text(sk_cover[6], "102022580029"))
     out.append(deepcopy(sk_cover[7]))
-    out.append(deepcopy(sk_cover[8]))   # logo (drawing) template
-    # sk_cover[9] (baris kosong setelah logo) dilewati agar cover dua anggota tetap 1 halaman
-    out.append(clone_text(sk_cover[10], cover_texts[10]))
-    out.append(clone_text(sk_cover[11], cover_texts[11]))
-    out.append(clone_text(sk_cover[12], cover_texts[12]))
-    out.append(clone_text(sk_cover[13], cover_texts[13]))
+    out.append(deepcopy(sk_cover[8]))   # logo (w:drawing r:embed template)
+    out.append(clone_text(sk_cover[10], "PROGRAM STUDI STRATA 1 SISTEM INFORMASI"))
+    out.append(clone_text(sk_cover[11], "FAKULTAS REKAYASA INDUSTRI"))
+    out.append(clone_text(sk_cover[12], "UNIVERSITAS TELKOM"))
+    out.append(clone_text(sk_cover[13], "2026"))
     out.append(deepcopy(sk_cover_sect))
 
     # ---------------- Front matter: Daftar Isi / Gambar / Tabel ------------
-    def toc_field(instr: str) -> OxmlElement:
+    def toc_field(instr: str) -> etree._Element:
         p = w("p")
         ppr = w("pPr")
         ppr.append(w("pStyle", val="TOC1"))
@@ -384,7 +441,8 @@ def build() -> None:
     out.append(toc_field('TOC \\h \\z \\c "Tabel"'))
     out.append(deepcopy(sk_fm_sect))
 
-    # ---------------- BAB I -------------------------------------------------
+    # ---------------- BAB I ------------------------------------------------
+    set_chapter("I")
     out.append(heading1("PENDAHULUAN DAN PERSIAPAN"))
     out.append(para(
         "Bab ini menjelaskan latar belakang, tujuan, ruang lingkup, arsitektur, dan "
@@ -437,7 +495,7 @@ def build() -> None:
     ))
     out.append(placeholder_box(
         "[Tempatkan gambar: diagram arsitektur LB -> Web-1/Web-2 -> DB pada VPC]", 5.5))
-    out.append(caption("Gambar", "Arsitektur sistem pada Amazon EC2"))
+    out.append(cap("Gambar", "Arsitektur sistem pada Amazon EC2"))
     out.append(para(
         "Gambar I-1 menunjukkan bahwa tidak ada webserver yang menyimpan data aplikasi "
         "secara lokal. Sesi login disimpan pada tabel sessions di database sehingga "
@@ -450,7 +508,7 @@ def build() -> None:
         "kemudian membuat empat instance EC2 (satu load balancer, dua webserver, satu "
         "database server). Kebutuhan minimum setiap komponen dirangkum pada Tabel I-1."
     ))
-    out.append(caption("Tabel", "Kebutuhan persiapan implementasi", keep_next=True))
+    out.append(cap("Tabel", "Kebutuhan persiapan implementasi", keep_next=True))
     out.append(table(
         ["Komponen", "Jumlah", "Spesifikasi / Peran"],
         [
@@ -473,7 +531,7 @@ def build() -> None:
         "Pembagian kontribusi setiap anggota kelompok pada pengerjaan tugas besar "
         "dirangkum pada Tabel I-2."
     ))
-    out.append(caption("Tabel", "Kontribusi anggota kelompok", keep_next=True))
+    out.append(cap("Tabel", "Kontribusi anggota kelompok", keep_next=True))
     out.append(table(
         ["NIM", "Nama", "Kontribusi"],
         [
@@ -485,8 +543,9 @@ def build() -> None:
         widths=[1.0, 1.6, 2.4],
     ))
 
-    # ---------------- BAB II ------------------------------------------------
+    # ---------------- BAB II -----------------------------------------------
     out.append(page_break())
+    set_chapter("II")
     out.append(heading1("ALUR RENCANA PROSES DAN PENGUJIAN"))
     out.append(para(
         "Bab ini menguraikan urutan pengerjaan dari penyiapan instance hingga pengujian, "
@@ -511,7 +570,7 @@ def build() -> None:
         "Pengujian disusun untuk membuktikan ketiga materi wajib berjalan sesuai ketentuan. "
         "Skenario dan kriteria lulus setiap pengujian ditunjukkan pada Tabel II-1."
     ))
-    out.append(caption("Tabel", "Rencana pengujian konfigurasi", keep_next=True))
+    out.append(cap("Tabel", "Rencana pengujian konfigurasi", keep_next=True))
     out.append(table(
         ["Kode", "Skenario", "Kriteria Lulus"],
         [
@@ -535,8 +594,9 @@ def build() -> None:
         widths=[0.45, 2.0, 2.6],
     ))
 
-    # ---------------- BAB III -----------------------------------------------
+    # ---------------- BAB III ----------------------------------------------
     out.append(page_break())
+    set_chapter("III")
     out.append(heading1("KONFIGURASI DARI AWAL HINGGA SELESAI"))
     out.append(para(
         "Bab ini mendokumentasikan konfigurasi setiap instance sesuai urutan pengerjaan. "
@@ -550,7 +610,7 @@ def build() -> None:
         "melalui alamat IP privat. Setiap peran memiliki security group tersendiri sehingga "
         "hanya port yang diperlukan yang terbuka."
     ))
-    out.append(caption("Tabel", "Alokasi instance dan port", keep_next=True))
+    out.append(cap("Tabel", "Alokasi instance dan port", keep_next=True))
     out.append(table(
         ["Instance", "Peran", "Port yang dibuka"],
         [
@@ -681,6 +741,7 @@ def build() -> None:
 
     # ---------------- BAB IV ------------------------------------------------
     out.append(page_break())
+    set_chapter("IV")
     out.append(heading1("HASIL DAN ANALISIS PENGUJIAN"))
     out.append(para(
         "Bab ini menyajikan hasil pengujian sesuai skenario pada Tabel II-1 beserta "
@@ -695,7 +756,7 @@ def build() -> None:
         "belum diuji di lingkungan lokal; angka dan alamat IP instance EC2 diisi setelah "
         "deployment selesai."
     ))
-    out.append(caption("Tabel", "Hasil pengujian konfigurasi", keep_next=True))
+    out.append(cap("Tabel", "Hasil pengujian konfigurasi", keep_next=True))
     out.append(table(
         ["Kode", "Hasil", "Status"],
         [
@@ -718,7 +779,7 @@ def build() -> None:
         "algoritma round-robin bekerja sesuai konfigurasi karena kedua upstream memiliki "
         "bobot yang sama."
     ))
-    out.append(caption("Tabel", "Urutan instance per request", keep_next=True))
+    out.append(cap("Tabel", "Urutan instance per request", keep_next=True))
     out.append(table(
         ["Request ke-", "Instance yang melayani"],
         [[str(i), "Web-1" if i % 2 else "Web-2"] for i in range(1, 7)],
@@ -763,8 +824,9 @@ def build() -> None:
         "besar belum dilakukan."
     ))
 
-    # ---------------- BAB V -------------------------------------------------
+    # ---------------- BAB V ------------------------------------------------
     out.append(page_break())
+    set_chapter("V")
     out.append(heading1("KESIMPULAN"))
     out.append(para(
         "Bab ini merangkum hasil implementasi tugas besar dan memberikan saran untuk "
@@ -814,8 +876,7 @@ def build() -> None:
         body.append(el)
 
     final_sect = sk_final_sect
-    # nomor halaman body mulai 1 (arab), sisip sebelum w:cols
-    cols = final_sect.find(qn("w:cols"))
+    cols = final_sect.find(q("cols"))
     pg = w("pgNumType", start="1")
     if cols is not None:
         cols.addprevious(pg)
@@ -823,8 +884,81 @@ def build() -> None:
         final_sect.append(pg)
     body.append(final_sect)
 
-    doc.save(OUT)
-    print(f"OK: {OUT} ({os.path.getsize(OUT)} bytes)")
+    # ---------------- settings.xml: updateFields ---------------------------
+    settings_root = parse_xml(parts["word/settings.xml"])
+    if settings_root.find(q("updateFields")) is None:
+        uf = w("updateFields", val="true")
+        anchor = None
+        for tag in ("hdrShapeDefaults", "footnotePr", "compat"):
+            found = settings_root.find(q(tag))
+            if found is not None:
+                anchor = found
+                break
+        if anchor is not None:
+            anchor.addprevious(uf)
+        else:
+            settings_root.append(uf)
+
+    # ---------------- Tulis bagian XML inti --------------------------------
+    parts["word/document.xml"] = xml_bytes(doc_root)
+    parts["word/numbering.xml"] = xml_bytes(numbering_root)
+    parts["word/settings.xml"] = xml_bytes(settings_root)
+
+    # ---------------- Pangkas part & rel yang tidak terpakai ---------------
+    used_rids: set[str] = set()
+    for el in doc_root.iter():
+        for k, v in el.attrib.items():
+            if k.startswith(f"{{{R_NS}}}"):
+                used_rids.add(v)
+
+    doc_rels = parse_xml(parts["word/_rels/document.xml.rels"])
+    kept_targets: set[str] = set()
+    for rel in list(doc_rels):
+        rid = rel.get("Id")
+        typ = rel.get("Type", "")
+        target = rel.get("Target", "")
+        external = rel.get("TargetMode") == "External"
+        type_tail = typ.rsplit("/", 1)[-1]
+        keep = (rid in used_rids) or (type_tail in KEEP_REL_TYPES)
+        if not keep or external:
+            doc_rels.remove(rel)
+            continue
+        kept_targets.add(rels_target("word/document.xml", target))
+
+    parts["word/_rels/document.xml.rels"] = xml_bytes(doc_rels)
+
+    root_rels = parse_xml(parts["_rels/.rels"])
+    for rel in list(root_rels):
+        typ_tail = rel.get("Type", "").rsplit("/", 1)[-1]
+        if typ_tail not in ("officeDocument", "core-properties", "extended-properties"):
+            root_rels.remove(rel)
+    parts["_rels/.rels"] = xml_bytes(root_rels)
+    root_targets = {r.get("Target") for r in root_rels}
+
+    keep_parts = {
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "word/document.xml",
+        "word/_rels/document.xml.rels",
+    } | kept_targets | {t for t in root_targets if t in parts}
+
+    ct_root = parse_xml(parts["[Content_Types].xml"])
+    for ov in list(ct_root.findall(f"{{{CT_NS}}}Override")):
+        if ov.get("PartName", "").lstrip("/") not in keep_parts:
+            ct_root.remove(ov)
+    parts["[Content_Types].xml"] = xml_bytes(ct_root)
+
+    # ---------------- Tulis paket ------------------------------------------
+    ordered = ["[Content_Types].xml", "_rels/.rels", "word/document.xml",
+               "word/_rels/document.xml.rels"]
+    ordered += sorted(p for p in keep_parts if p not in ordered)
+
+    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ordered:
+            if name in parts:
+                z.writestr(name, parts[name])
+
+    print(f"OK: {OUT} ({os.path.getsize(OUT)} bytes, {len(ordered)} parts)")
 
 
 if __name__ == "__main__":
